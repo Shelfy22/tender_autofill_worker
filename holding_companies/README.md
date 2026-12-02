@@ -9,9 +9,17 @@ text and text already extracted from the single attachment.
 1. POST /jobs creates a task in the separate holding-companies queue.
 2. A worker runs one structured LLM call which extracts fields and products together.
 3. Product positions go through the existing ETM/Qdrant product matching flow.
-4. The service saves result JSON and an Excel product-matching report.
+4. The service saves result JSON and a separate Excel product-matching report.
 5. n8n polls GET /jobs/{jobId}; once completed, it gets JSON from
-   GET /jobs/{jobId}/result and Excel from GET /jobs/{jobId}/report.
+   GET /jobs/{jobId}/result and the separate product-matching Excel from
+   GET /jobs/{jobId}/report.
+
+The report contains the employee-facing product columns: tender product,
+selected ETM product, code/link, manufacturer, quantity, unit, price, amount,
+the selected ETM-product characteristics, rationale and manual-review columns.
+It deliberately does not contain source characteristics or a characteristic
+comparison: holding-company materials usually do not contain a technical
+specification sufficient for such matching.
 
 There is deliberately no second LLM consolidation of fields. The e-mail and
 the one attachment form one linked source unit. Code builds the final JSON after

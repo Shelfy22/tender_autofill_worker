@@ -6,10 +6,10 @@ from app.config import Settings
 from app.services.catalog import CatalogMatcher
 from app.services.coverage import summarize_product_coverage
 from app.services.llm import LlmClient
-from app.services.product_matching_export import build_product_matching_workbook
 from app.services.product_pipeline import process_products
 from holding_companies.models import HoldingTenderExtraction, HoldingTenderInput, HoldingTenderResult
 from holding_companies.policy import resolve_status
+from holding_companies.product_matching_export import build_holding_product_matching_workbook
 from holding_companies.prompt import build_extraction_prompt
 
 
@@ -89,7 +89,7 @@ class HoldingCompanyService:
                 source_position_count=len(extraction.products),
                 position_limit=self.settings.catalog_match_max_positions,
             )
-            workbook = build_product_matching_workbook(
+            workbook = build_holding_product_matching_workbook(
                 product_check,
                 selected_catalog_params=[item.match.catalog_params for item in matches],
             )
