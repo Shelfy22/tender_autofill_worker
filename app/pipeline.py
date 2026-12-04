@@ -51,6 +51,7 @@ from app.services.result import build_result_json
 from app.services.seldon import SeldonClient, build_page_text
 from app.services.validation import validate_fields
 from app.services.yandex_disk import upload_product_matching_report
+from app.services.ipro_file import upload_product_matching_report_to_ipro
 
 
 T = TypeVar("T")
@@ -594,12 +595,20 @@ class TenderPipeline:
                 ),
             )
 
+            product_position_count = int(
+                product_check.get("sourcePositionCount") or product_check.get("total") or 0
+            )
+            upload_to_yandex_for_review = bool(
+                self.settings.yandex_disk_token is not None and product_position_count > 300
+            )
             report_export: dict[str, Any] = {
-                "enabled": self.settings.yandex_disk_token is not None,
+                "enabled": bool(self.settings.ipro_file_upload_enabled or upload_to_yandex_for_review),
                 "uploaded": False,
+                "productPositionCount": product_position_count,
             }
-            if self.settings.yandex_disk_token is not None:
-                tender_id = job.seldon_id or job.etp_id or job.job_record_key
+            if self.settings.ipro_file_upload_enabled or upload_to_yandex_for_review:
+                seldon_id = str(job.seldon_id or "").strip()
+                tender_id = seldon_id or job.etp_id or job.job_record_key
                 filename = safe_filename(
                     f"{tender_id}.xlsx",
                     "autopodbor.xlsx",
@@ -610,34 +619,72 @@ class TenderPipeline:
                         selected_catalog_params=[item.match.catalog_params for item in match_items],
                     )
 
-                    def upload_report() -> str:
+                    if self.settings.ipro_file_upload_enabled and seldon_id:
                         try:
-                            return upload_product_matching_report(
-                                self.settings,
-                                filename=filename,
-                                content=workbook,
-                            ).remote_path
+                            upload = self._run_stage(
+                                "Upload Product Matching Report to iPRO",
+                                lambda: upload_product_matching_report_to_ipro(
+                                    self.settings,
+                                    object_id=seldon_id,
+                                    filename=filename,
+                                    content=workbook,
+                                ),
+                            )
+                            report_export.update(
+                                {
+                                    "uploaded": True,
+                                    "fileName": filename,
+                                    "channel": "ipro",
+                                    "iproObjectId": upload.object_id,
+                                }
+                            )
                         except SoftTimeLimitExceeded:
                             raise
                         except Exception as exc:
-                            raise RuntimeError(type(exc).__name__) from exc
+                            report_export["iproErrorType"] = type(exc).__name__
+                            self.warnings.append(
+                                "Не удалось загрузить Excel-отчёт автоподбора в iPRO; "
+                                "результат тендера сохранён без файла в iPRO."
+                            )
+                    elif self.settings.ipro_file_upload_enabled:
+                        report_export["iproErrorType"] = "MissingSeldonId"
+                        self.warnings.append(
+                            "Не удалось загрузить Excel-отчёт автоподбора в iPRO: отсутствует Seldon ID."
+                        )
 
-                    report_export.update(
-                        {
-                            "uploaded": True,
-                            "fileName": filename,
-                            "remotePath": self._run_stage(
-                                "Upload Product Matching Report to Yandex Disk",
-                                upload_report,
-                            ),
-                        }
-                    )
+                    # Keep the established Yandex Disk branch for reviewing
+                    # unusually large tenders, in addition to iPRO delivery.
+                    if upload_to_yandex_for_review:
+                        try:
+                            yandex_upload = self._run_stage(
+                                "Upload Large Product Matching Report to Yandex Disk",
+                                lambda: upload_product_matching_report(
+                                    self.settings,
+                                    filename=filename,
+                                    content=workbook,
+                                ),
+                            )
+                            report_export.update(
+                                {
+                                    "uploaded": True,
+                                    "fileName": filename,
+                                    "yandexDiskPath": yandex_upload.remote_path,
+                                }
+                            )
+                        except SoftTimeLimitExceeded:
+                            raise
+                        except Exception as exc:
+                            report_export["yandexDiskErrorType"] = type(exc).__name__
+                            self.warnings.append(
+                                "Не удалось загрузить большой Excel-отчёт автоподбора на Яндекс Диск; "
+                                "результат тендера сохранён без диагностической копии."
+                            )
                 except SoftTimeLimitExceeded:
                     raise
                 except Exception as exc:
                     report_export["errorType"] = type(exc).__name__
                     self.warnings.append(
-                        "Не удалось выгрузить Excel-отчёт автоподбора на Яндекс Диск; "
+                        "Не удалось сформировать или выгрузить Excel-отчёт автоподбора; "
                         "результат тендера сохранён без файла."
                     )
 

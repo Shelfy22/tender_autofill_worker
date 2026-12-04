@@ -147,6 +147,16 @@ class Settings(BaseSettings):
     ipro_base_url: str = "https://idev.etm.ru/api/ipro/user/registration_ipro"
     ipro_token: SecretStr | None = None
 
+    # Product-matching XLSX delivery to iPRO.  This uses a separate API and
+    # session-id credential from the advisory counterparty lookup above.
+    ipro_file_upload_enabled: bool = False
+    ipro_file_base_url: str = "https://ipro.etm.ru/api/ipro/file"
+    ipro_file_session_id: SecretStr | None = None
+    ipro_file_timeout_seconds: float = Field(default=120, gt=0)
+    # The approved n8n workflow currently allows the internal iPRO certificate.
+    # Keep the same behaviour configurable, rather than hard-coding it.
+    ipro_file_verify_ssl: bool = False
+
     yandex_disk_token: SecretStr | None = None
     yandex_disk_autopodbor_path: str = "Тендеры автоподбор"
     yandex_disk_timeout_seconds: float = Field(default=60, gt=0)
