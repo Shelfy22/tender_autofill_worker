@@ -184,6 +184,7 @@ def test_export_matches_final_employee_template() -> None:
     assert sheet["M2"].value == "Matched type and section"
     assert sheet["N2"].value == "да / нет"
     assert sheet["N2"].fill.fgColor.rgb == "FFFFFF00"
+    assert MATCHING_NOTE_HINT == "В случае ошибки в подборе товара опишите подробности"
     assert sheet["O2"].value == MATCHING_NOTE_HINT
     assert len(sheet.data_validations.dataValidation) == 0
 
