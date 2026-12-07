@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import re
 from difflib import SequenceMatcher
 from typing import TYPE_CHECKING, Any
@@ -908,12 +909,43 @@ def validate_product_candidates(
         )
         return [], warnings, debug
 
-    response = llm.audit_product_candidates(retained)
-
-    validated, audit_warnings, audit_debug = apply_product_candidate_audit(
-        retained,
-        response,
+    audit_settings = getattr(llm, "settings", None)
+    batch_size = max(
+        1,
+        min(
+            200,
+            int(getattr(audit_settings, "product_candidate_audit_batch_size", 200)),
+        ),
     )
+    audit_batches = [
+        retained[start : start + batch_size]
+        for start in range(0, len(retained), batch_size)
+    ]
+    validated: list[TenderPosition] = []
+    audit_warnings: list[str] = []
+    audit_debug = _base_debug(len(retained))
+    audit_debug["batchSize"] = batch_size
+    audit_debug["batchCount"] = len(audit_batches)
+    audit_debug["batches"] = []
+    for batch_number, batch in enumerate(audit_batches):
+        response = llm.audit_product_candidates(batch)
+        batch_validated, batch_warnings, batch_debug = apply_product_candidate_audit(
+            batch,
+            response,
+        )
+        start_index = batch_number * batch_size
+        shifted_debug = _offset_candidate_audit_debug(batch_debug, start_index)
+        audit_debug["batches"].append(
+            {
+                "startPositionIndex": start_index + 1,
+                "endPositionIndex": start_index + len(batch),
+                "debug": shifted_debug,
+            }
+        )
+        _merge_candidate_audit_debug(audit_debug, shifted_debug)
+        validated.extend(batch_validated)
+        audit_warnings.extend(batch_warnings)
+
     audit_debug["rejectedPositions"] = (
         deterministic_rejections + audit_debug["rejectedPositions"]
     )
@@ -921,6 +953,61 @@ def validate_product_candidates(
     audit_debug["applied"] = audit_debug["applied"] or bool(deterministic_rejections)
     audit_debug["originalPositionCount"] = len(positions)
     return validated, list(dict.fromkeys(warnings + audit_warnings)), audit_debug
+
+
+def _offset_candidate_audit_debug(debug: dict[str, Any], offset: int) -> dict[str, Any]:
+    """Translate batch-local audit indexes back to indexes of the whole tender."""
+    if not offset:
+        return copy.deepcopy(debug)
+    index_keys = {
+        "positionIndex",
+        "duplicateOf",
+        "parentPositionIndex",
+        "sameSourcePositionIndexes",
+    }
+
+    def visit(value: Any, key: str | None = None) -> Any:
+        if isinstance(value, dict):
+            return {
+                item_key: visit(item_value, item_key)
+                for item_key, item_value in value.items()
+            }
+        if isinstance(value, list):
+            if key == "sameSourcePositionIndexes":
+                return [item + offset if isinstance(item, int) else item for item in value]
+            return [visit(item) for item in value]
+        if key in index_keys and isinstance(value, int):
+            return value + offset
+        return value
+
+    return visit(debug)
+
+
+def _merge_candidate_audit_debug(target: dict[str, Any], batch: dict[str, Any]) -> None:
+    """Keep the historical top-level debug contract while retaining batch detail."""
+    target["applied"] = bool(target["applied"] or batch.get("applied"))
+    target["requiresManualReview"] = bool(
+        target["requiresManualReview"] or batch.get("requiresManualReview")
+    )
+    for key in ("rejectedPositions", "duplicates", "unresolved", "assignments"):
+        target[key].extend(batch.get(key, []))
+    target["componentCount"] += int(batch.get("componentCount") or 0)
+    reconciliation = target["reconciliation"]
+    batch_reconciliation = batch.get("reconciliation") or {}
+    reconciliation["factCount"] += int(batch_reconciliation.get("factCount") or 0)
+    for key in (
+        "facts",
+        "decisions",
+        "confirmedFactIds",
+        "conflicts",
+        "unconfirmedFactIds",
+    ):
+        reconciliation[key].extend(batch_reconciliation.get(key, []))
+    target["validatedPositionCount"] += int(
+        batch.get("validatedPositionCount") or 0
+    ) - int(batch.get("originalPositionCount") or 0)
+    target["rejectedPositionCount"] = len(target["rejectedPositions"])
+    target["duplicateCount"] = len(target["duplicates"])
 
 
 def _same_original_match_position(left: ProductMatchItem, right: ProductMatchItem) -> bool:
@@ -1077,18 +1164,79 @@ def validate_final_product_matches(
     match_items: list[ProductMatchItem],
 ) -> tuple[list[ProductMatchItem], list[str], dict[str, Any]]:
     if not match_items:
-        return [], [], {
-            "reviewRequested": False,
-            "applied": False,
-            "requiresManualReview": False,
-            "originalPositionCount": 0,
-            "validatedPositionCount": 0,
-            "rejectedPositionCount": 0,
-            "duplicateCount": 0,
-            "rejectedPositions": [],
-            "duplicates": [],
-            "unresolved": [],
-            "assignments": [],
+        return [], [], _empty_final_product_audit_debug()
+
+    audit_settings = getattr(llm, "settings", None)
+    batch_size = max(
+        1,
+        min(
+            200,
+            int(getattr(audit_settings, "product_candidate_audit_batch_size", 200)),
+        ),
+    )
+    batches = [
+        match_items[start : start + batch_size]
+        for start in range(0, len(match_items), batch_size)
+    ]
+    validated: list[ProductMatchItem] = []
+    warnings: list[str] = []
+    debug = _empty_final_product_audit_debug()
+    debug.update(
+        {
+            "reviewRequested": True,
+            "originalPositionCount": len(match_items),
+            "validatedPositionCount": len(match_items),
+            "batchSize": batch_size,
+            "batchCount": len(batches),
+            "batches": [],
         }
-    response = llm.validate_final_product_matches(match_items)
-    return apply_final_product_integrity_audit(match_items, response)
+    )
+    for batch_number, batch in enumerate(batches):
+        response = llm.validate_final_product_matches(batch)
+        batch_validated, batch_warnings, batch_debug = apply_final_product_integrity_audit(
+            batch,
+            response,
+        )
+        offset = batch_number * batch_size
+        shifted_debug = _offset_candidate_audit_debug(batch_debug, offset)
+        debug["batches"].append(
+            {
+                "startPositionIndex": offset + 1,
+                "endPositionIndex": offset + len(batch),
+                "debug": shifted_debug,
+            }
+        )
+        _merge_final_product_audit_debug(debug, shifted_debug)
+        validated.extend(batch_validated)
+        warnings.extend(batch_warnings)
+    return validated, list(dict.fromkeys(warnings)), debug
+
+
+def _empty_final_product_audit_debug() -> dict[str, Any]:
+    return {
+        "reviewRequested": False,
+        "applied": False,
+        "requiresManualReview": False,
+        "originalPositionCount": 0,
+        "validatedPositionCount": 0,
+        "rejectedPositionCount": 0,
+        "duplicateCount": 0,
+        "rejectedPositions": [],
+        "duplicates": [],
+        "unresolved": [],
+        "assignments": [],
+    }
+
+
+def _merge_final_product_audit_debug(target: dict[str, Any], batch: dict[str, Any]) -> None:
+    target["applied"] = bool(target["applied"] or batch.get("applied"))
+    target["requiresManualReview"] = bool(
+        target["requiresManualReview"] or batch.get("requiresManualReview")
+    )
+    for key in ("rejectedPositions", "duplicates", "unresolved", "assignments"):
+        target[key].extend(batch.get(key, []))
+    target["validatedPositionCount"] += int(
+        batch.get("validatedPositionCount") or 0
+    ) - int(batch.get("originalPositionCount") or 0)
+    target["rejectedPositionCount"] = len(target["rejectedPositions"])
+    target["duplicateCount"] = len(target["duplicates"])

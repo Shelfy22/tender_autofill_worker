@@ -5,6 +5,7 @@ import pytest
 
 from app.config import Settings
 from app.models import (
+    CatalogSelection,
     CommercialConditionsResponse,
     DocumentAnalysisResponse,
     DocumentAnalysisUnit,
@@ -87,6 +88,103 @@ def test_json_call_disables_openrouter_reasoning_by_default() -> None:
     assert isinstance(extra_body, dict)
     assert extra_body["reasoning"] == {"effort": "none"}
     assert str(captured["messages"][1]["content"]).startswith("/no_think\n")
+
+def test_catalog_selection_uses_dedicated_reasoning_effort() -> None:
+    client = LlmClient(
+        Settings(
+            postgres_dsn="postgresql://user:pass@localhost/db",
+            llm_api_key="test",
+            llm_model_attempt_1="model-a",
+            llm_reasoning_effort="none",
+            catalog_selection_reasoning_effort="low",
+        ),
+        attempt=1,
+    )
+    captured: dict[str, object] = {}
+
+    def create(**kwargs: object) -> SimpleNamespace:
+        captured.update(kwargs)
+        return SimpleNamespace(
+            model="model-a",
+            choices=[
+                SimpleNamespace(
+                    finish_reason="stop",
+                    message=SimpleNamespace(
+                        content=(
+                            '{"selectedPointId":"123","correspondence":"\u0410\u043d\u0430\u043b\u043e\u0433",'
+                            '"rationale":"The selected product matches the source name and key documented requirements."}'
+                        )
+                    ),
+                )
+            ],
+            usage=None,
+        )
+
+    client.client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+    )
+
+    selection = client.json_call(
+        system="test",
+        prompt="test",
+        schema=CatalogSelection,
+        operation="catalog_product_selection",
+        model_chain=["model-a"],
+    )
+
+    assert selection.selected_point_id == "123"
+    extra_body = captured["extra_body"]
+    assert isinstance(extra_body, dict)
+    assert extra_body["reasoning"] == {"effort": "low"}
+    assert not str(captured["messages"][1]["content"]).startswith("/no_think\n")
+
+
+def test_catalog_selection_recovers_missing_rationale_without_fallback() -> None:
+    client = LlmClient(
+        Settings(
+            postgres_dsn="postgresql://user:pass@localhost/db",
+            llm_api_key="test",
+            llm_model_attempt_1="model-a",
+        ),
+        attempt=1,
+    )
+    response = SimpleNamespace(
+        model="model-a",
+        choices=[
+            SimpleNamespace(
+                finish_reason="stop",
+                message=SimpleNamespace(
+                    content='{"selectedPointId":"123","correspondence":"\u0410\u043d\u0430\u043b\u043e\u0433"}'
+                ),
+            )
+        ],
+        usage=None,
+    )
+    client.client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **_: response))
+    )
+
+    selection = client.json_call(
+        system="test",
+        prompt="test",
+        schema=CatalogSelection,
+        operation="catalog_product_selection",
+        model_chain=["model-a"],
+    )
+
+    assert selection.rationale.startswith("Автоматическое пояснение:")
+    assert len(selection.rationale) >= 50
+
+
+def test_catalog_selection_shortens_overlong_rationale() -> None:
+    recovered = LlmClient._recover_catalog_selection_rationale(
+        {"selectedPointId": "123", "rationale": "x" * 2_000}
+    )
+
+    assert isinstance(recovered, dict)
+    assert len(recovered["rationale"]) <= 1500
+    assert recovered["rationale"].endswith("[обоснование сокращено системой]")
+
 
 def test_json_call_rejects_even_valid_json_when_provider_marks_it_truncated() -> None:
     client = LlmClient(

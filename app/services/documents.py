@@ -3,6 +3,7 @@ from __future__ import annotations
 from billiard.exceptions import SoftTimeLimitExceeded
 
 import html
+import hashlib
 import logging
 import re
 import ssl
@@ -246,7 +247,19 @@ def document_processing_context(
 def safe_filename(value: str, fallback: str) -> str:
     name = unquote(Path(value.replace("\\", "/")).name).strip()
     name = re.sub(r"[\x00-\x1f<>:\"/\\|?*]+", "_", name).strip(" .")
-    return name[:220] or fallback
+    name = name or fallback
+    # A downloaded file is temporarily accompanied by an index and suffixes
+    # such as .part/.curl.headers. Keep the component comfortably below the
+    # filesystem limit while retaining the extension and a stable uniqueness
+    # marker for otherwise equal long names.
+    max_length = 120
+    if len(name) <= max_length:
+        return name
+    suffix = Path(name).suffix
+    digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:10]
+    stem = name[: -len(suffix)] if suffix else name
+    available = max(1, max_length - len(suffix) - len(digest) - 1)
+    return f"{stem[:available]}_{digest}{suffix}"
 
 
 def _safe_url_for_log(value: str) -> str:

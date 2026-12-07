@@ -21,6 +21,7 @@ from pydantic import BaseModel, ValidationError
 from app.config import Settings
 from app.models import (
     CommercialConditionsResponse,
+    CatalogSelection,
     DocumentAnalysisResponse,
     DocumentAnalysisUnit,
     ExtractedFieldsResponse,
@@ -374,6 +375,15 @@ class LlmClient:
         return {"models": models[1:]}
 
     def _reasoning_effort(self, operation: str) -> str:
+        if operation in {"catalog_product_selection", "select_catalog_product"}:
+            return str(
+                getattr(
+                    self.settings,
+                    "catalog_selection_reasoning_effort",
+                    self.settings.llm_reasoning_effort,
+                )
+                or "none"
+            )
         if operation == "classify_spreadsheet_table_schema":
             return str(
                 getattr(
@@ -396,6 +406,31 @@ class LlmClient:
                 or "none"
             )
         return str(self.settings.llm_reasoning_effort or "none")
+
+    @staticmethod
+    def _recover_catalog_selection_rationale(value: Any) -> Any:
+        """Keep a valid catalog selection when a model omits only rationale.
+
+        The JSON schema still requires ``rationale`` from the model. This
+        recovery is deliberately local to the catalog operation: a missing,
+        too-short or overly long explanation must not discard a valid ETM item
+        and turn the whole tender into a Seldon-only fallback.
+        """
+        if not isinstance(value, dict):
+            return value
+        recovered = dict(value)
+        rationale = str(recovered.get("rationale") or "").strip()
+        correspondence = str(recovered.get("correspondence") or "Товар не найден")
+        if len(rationale) < 50:
+            recovered["rationale"] = (
+                "Автоматическое пояснение: модель не вернула развёрнутое "
+                f"обоснование для вывода «{correspondence}». Перед выбором "
+                "необходимо проверить ключевые характеристики и карточку товара ЭТМ."
+            )
+        elif len(rationale) > 1500:
+            suffix = " [обоснование сокращено системой]"
+            recovered["rationale"] = rationale[: 1500 - len(suffix)].rstrip() + suffix
+        return recovered
 
     def _structured_extra_body(
         self,
@@ -754,6 +789,10 @@ class LlmClient:
                 if schema is TenderPositionsResponse and isinstance(validation_value, list):
                     validation_value = {"products": validation_value, "warnings": []}
                     products_shape_normalized = True
+                if schema is CatalogSelection:
+                    validation_value = self._recover_catalog_selection_rationale(
+                        validation_value
+                    )
                 validated = schema.model_validate(validation_value)
             except SoftTimeLimitExceeded:
                 raise

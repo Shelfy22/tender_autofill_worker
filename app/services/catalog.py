@@ -1161,7 +1161,10 @@ normalizedCandidates: {candidates_json}
         except SoftTimeLimitExceeded:
             raise
         except Exception as exc:
-            raise RequiredLlmStageError("catalog_product_selection failed") from exc
+            details = f"{type(exc).__name__}: {str(exc).strip()}"[:2_000]
+            raise RequiredLlmStageError(
+                f"catalog_product_selection failed: {details}"
+            ) from exc
         selection = _finalize_characteristic_audit(selection, characteristics, shortlisted)
         selected = next(
             (

@@ -127,7 +127,13 @@ class Settings(BaseSettings):
     # OpenRouter reasoning/thinking tokens are billed as completion tokens. Keep
     # structured JSON calls in non-thinking mode unless explicitly overridden.
     llm_reasoning_effort: str = "none"
+    # GPT OSS used for catalog selection requires reasoning. Keep this separate
+    # from the global setting so document extraction remains fast and cheap.
+    catalog_selection_reasoning_effort: str = "low"
     product_audit_reasoning_effort: str = "none"
+    # ProductCandidateAuditResponse accepts no more than 200 assignments.
+    # Large tenders are split into ordered audit batches before the call.
+    product_candidate_audit_batch_size: int = Field(default=200, ge=1, le=200)
     # Table-schema classification is deliberately separate from the product
     # audit: column mapping needs concise structural judgment, not long-form
     # reasoning about individual positions.
@@ -208,7 +214,11 @@ class Settings(BaseSettings):
             )
         return normalized
 
-    @field_validator("llm_reasoning_effort", "product_audit_reasoning_effort")
+    @field_validator(
+        "llm_reasoning_effort",
+        "catalog_selection_reasoning_effort",
+        "product_audit_reasoning_effort",
+    )
     @classmethod
     def validate_llm_reasoning_effort(cls, value: str) -> str:
         normalized = value.strip().lower()

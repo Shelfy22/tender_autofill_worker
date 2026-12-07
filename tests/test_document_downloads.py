@@ -10,6 +10,7 @@ from app.services.documents import (
     DocumentProcessor,
     _certificate_verification_failed,
     _validate_downloaded_content,
+    safe_filename,
 )
 
 
@@ -116,6 +117,17 @@ def test_html_response_is_rejected_before_docx_parser(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="HTML-страницу"):
         _validate_downloaded_content(path, path.name, "text/html; charset=utf-8")
+
+
+def test_safe_filename_shortens_long_component_and_preserves_extension() -> None:
+    original = ("long procurement document " * 20) + ".docx"
+
+    resolved = safe_filename(original, "document.docx")
+
+    assert len(resolved) <= 120
+    assert resolved.endswith(".docx")
+    assert "_" in resolved
+    assert resolved == safe_filename(original, "document.docx")
 
 
 def test_ssl_verification_error_is_identified_through_wrapped_exception() -> None:

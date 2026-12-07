@@ -23,6 +23,7 @@ from app.services.product_validation import (
     apply_final_product_integrity_audit,
     apply_spreadsheet_candidate_review,
     review_spreadsheet_candidate_positions,
+    validate_final_product_matches,
     validate_product_candidates,
 )
 
@@ -84,6 +85,42 @@ def test_product_candidate_audit_accepts_catalog_limit_batch_size() -> None:
     assert len(validated) == 130
     assert debug["validatedPositionCount"] == 130
     assert not warnings
+
+
+def test_product_candidate_audit_batches_more_than_200_positions() -> None:
+    positions = [_position(f"Product {index}") for index in range(1, 402)]
+    calls: list[int] = []
+
+    class BatchAuditLlm:
+        settings = SimpleNamespace(product_candidate_audit_batch_size=200)
+
+        def audit_product_candidates(
+            self,
+            batch: list[TenderPosition],
+        ) -> ProductCandidateAuditResponse:
+            calls.append(len(batch))
+            return ProductCandidateAuditResponse(
+                assignments=[
+                    ProductCandidateAssignment(
+                        positionIndex=index,
+                        role="purchase_item",
+                        confidence=0.95,
+                        rationale="This row is an independent product suitable for catalog search.",
+                    )
+                    for index in range(1, len(batch) + 1)
+                ]
+            )
+
+    validated, warnings, debug = validate_product_candidates(
+        BatchAuditLlm(),  # type: ignore[arg-type]
+        positions,
+    )
+
+    assert calls == [200, 200, 1]
+    assert len(validated) == 401
+    assert not warnings
+    assert debug["batchCount"] == 3
+    assert debug["assignments"][-1]["positionIndex"] == 401
 
 
 def test_spreadsheet_candidate_review_removes_and_corrects_without_touching_metadata() -> None:
@@ -754,6 +791,41 @@ def _match_item(
         ),
         match=ProductMatch(),
     )
+
+
+def test_final_product_audit_batches_more_than_200_positions() -> None:
+    items = [_match_item(f"Product {index}", row=index) for index in range(1, 402)]
+    calls: list[int] = []
+
+    class BatchFinalAuditLlm:
+        settings = SimpleNamespace(product_candidate_audit_batch_size=200)
+
+        def validate_final_product_matches(
+            self,
+            batch: list[ProductMatchItem],
+        ) -> FinalProductIntegrityResponse:
+            calls.append(len(batch))
+            return FinalProductIntegrityResponse(
+                assignments=[
+                    FinalProductIntegrityAssignment(
+                        positionIndex=index,
+                        decision="keep",
+                        confidence=0.95,
+                    )
+                    for index in range(1, len(batch) + 1)
+                ]
+            )
+
+    validated, warnings, debug = validate_final_product_matches(
+        BatchFinalAuditLlm(),  # type: ignore[arg-type]
+        items,
+    )
+
+    assert calls == [200, 200, 1]
+    assert len(validated) == 401
+    assert not warnings
+    assert debug["batchCount"] == 3
+    assert debug["assignments"][-1]["positionIndex"] == 401
 
 
 def test_final_integrity_audit_removes_non_product_row() -> None:
