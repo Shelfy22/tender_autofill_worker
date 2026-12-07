@@ -78,6 +78,7 @@ def build_product_matching_workbook(
     worksheet.append([_export_cell_value(value) for value in HEADERS])
 
     header_fill = PatternFill("solid", fgColor="D9EAF7")
+    correctness_hint_fill = PatternFill("solid", fgColor="FFFFFF00")
     for cell in worksheet[1]:
         cell.font = Font(bold=True)
         cell.fill = header_fill
@@ -116,11 +117,13 @@ def build_product_matching_workbook(
                     _characteristics_label(detail.get("sourceCharacteristics")),
                     _catalog_characteristics_label(catalog_params),
                     _value(result.get("Обоснование") or ""),
-                    "",
+                    "да / нет" if first_exported_position else "",
                     MATCHING_NOTE_HINT if first_exported_position else "",
                 ]
             ]
         )
+        if first_exported_position:
+            worksheet.cell(row=worksheet.max_row, column=14).fill = correctness_hint_fill
         first_exported_position = False
 
     worksheet.freeze_panes = "A2"

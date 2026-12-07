@@ -105,6 +105,21 @@ def test_standard_cancellation_right_is_not_organizer_cancellation() -> None:
         assert ORGANIZER_CANCELLATION_REASON not in _reason_names(reasons)
 
 
+def test_standard_cancellation_section_heading_is_not_organizer_cancellation() -> None:
+    text = (
+        "9. Отказ заказчика от проведения закупки. "
+        "9.1. Заказчик, разместивший извещение о проведении закупки, "
+        "вправе отказаться от ее проведения до наступления даты и времени "
+        "окончания срока подачи заявок на участие в закупке. "
+        "9.2. Извещение об отказе от проведения закупки размещается "
+        "организатором в день принятия соответствующего решения."
+    )
+
+    reasons, _ = calculate_hard_reasons(job(), {}, product_check(), text)
+
+    assert ORGANIZER_CANCELLATION_REASON not in _reason_names(reasons)
+
+
 def test_explicit_procurement_cancellation_is_detected() -> None:
     text = "Организатор отказался от проведения закупки."
 

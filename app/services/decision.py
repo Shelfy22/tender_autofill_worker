@@ -596,14 +596,26 @@ def _find_payment_dependency_evidence(text: str) -> str | None:
 def _find_organizer_cancellation_evidence(text: str) -> str | None:
     source = text or ''
     for match in _ORGANIZER_CANCELLATION_PATTERN.finditer(source):
-        context = _work_context(source, match, maximum_length=1000)
+        # A title such as "9. Отказ заказчика от проведения закупки" is a
+        # frequent boilerplate section in procurement documentation.  The
+        # former sentence-only context ends at the dot in "9.", leaving the
+        # LLM with the title but without the following conditional wording
+        # ("заказчик вправе отказаться ...").  Inspect a wider fragment before
+        # accepting the keyword hit as an actual cancellation.
+        extended_context = source[
+            max(0, match.start() - 300) : min(len(source), match.end() + 1200)
+        ]
         if re.search(
             r'\b(?:вправе|имеет\s+право|может|в\s+случае|при\s+условии)\b|'
-            r'\bдо\s+(?:наступления\s+)?(?:даты\s+и\s+времени\s+)?окончания\s+срока\s+подачи\s+заявок\b',
-            context,
+            r'\b(?:право|порядок)\s+(?:заказчика|организатора)\s+'
+            r'(?:на\s+)?(?:отказ|отмен[ау])\b|'
+            r'\bдо\s+(?:наступления\s+)?(?:даты\s+и\s+времени\s+)?'
+            r'окончания\s+срока\s+подачи\s+заявок\b',
+            extended_context,
             re.IGNORECASE,
         ):
             continue
+        context = _work_context(source, match, maximum_length=1000)
         return context
     return None
 
