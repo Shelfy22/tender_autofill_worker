@@ -46,6 +46,32 @@ def test_result_json_contract_for_finalizer() -> None:
     assert result["sourceTender"]["seldonId"] == 42
 
 
+def test_result_dates_use_dots_for_outward_daily_payload() -> None:
+    job = NormalizedJob(
+        job_record_key="daily:b:1:42",
+        batch_id="b",
+        report_id=1,
+        seldon_id="42",
+    )
+
+    result = build_result_json(
+        job,
+        fields={
+            "resultDate": "2026-12-24T10:00:00",
+            "contractDate": "2027-01-13",
+        },
+        meta={},
+        product_check=None,
+        decision=None,
+        warnings=[],
+        logs=[],
+        debug=None,
+    )
+
+    assert result["fields"]["resultDate"] == "24.12.2026"
+    assert result["fields"]["contractDate"] == "13.01.2027"
+
+
 def test_processing_fallback_keeps_only_seldon_fields_and_loaded_status() -> None:
     job = NormalizedJob(
         job_record_key="daily:b:1:42",

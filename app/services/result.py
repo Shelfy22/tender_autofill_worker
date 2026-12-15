@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+import re
 from typing import Any
 
 from app.models import NormalizedJob, TenderResult
@@ -42,6 +43,36 @@ REPORT_OMITTED_FIELD_KEYS = frozenset(
         "kpp",
     }
 )
+
+
+_OUTWARD_DATE_FIELDS = frozenset({"resultDate", "contractDate"})
+
+
+def _outward_date_value(value: Any) -> Any:
+    """Format result dates for the Daily CSV/import contract.
+
+    Validation deliberately retains ``YYYY-MM-DD`` for date arithmetic.
+    The target system, however, accepts only a date with dots and rejects an
+    ISO timestamp or hyphenated date in these two visible columns.
+    """
+    if isinstance(value, datetime):
+        return value.strftime("%d.%m.%Y")
+    if isinstance(value, date):
+        return value.strftime("%d.%m.%Y")
+
+    text = str(value or "").strip()
+    if not text:
+        return value
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).strftime("%d.%m.%Y")
+    except ValueError:
+        pass
+
+    match = re.fullmatch(r"(\d{1,2})[./-](\d{1,2})[./-](\d{4})", text)
+    if match:
+        day, month, year = match.groups()
+        return f"{day.zfill(2)}.{month.zfill(2)}.{year}"
+    return value
 
 REPORT_OMITTED_HEADERS = frozenset(
     {
@@ -171,6 +202,9 @@ def build_result_json(
         for key, value in fields.items()
         if key not in REPORT_OMITTED_FIELD_KEYS
     }
+    for field_name in _OUTWARD_DATE_FIELDS:
+        if field_name in result_fields:
+            result_fields[field_name] = _outward_date_value(result_fields[field_name])
     result_meta = {
         key: value
         for key, value in meta.items()

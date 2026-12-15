@@ -126,6 +126,17 @@ def test_document_result_date_calculates_contract_date() -> None:
     )
 
 
+def test_iso_result_timestamp_calculates_contract_date() -> None:
+    job = job_with_lot("").model_copy(update={
+        "seldon_purchase": {"resultDate": "2026-12-24T10:00:00"},
+    })
+
+    fields, _, _ = validate_fields(job, None, "", [])
+
+    assert fields["resultDate"] == "2026-12-24"
+    assert fields["contractDate"] == "2027-01-13"
+
+
 def test_result_stage_uses_stage_end_date_from_long_notice_row() -> None:
     text = (
         "\u042d\u0442\u0430\u043f \u00ab\u041f\u043e\u0434\u0432\u0435\u0434\u0435\u043d\u0438\u0435 \u0438\u0442\u043e\u0433\u043e\u0432 \u0437\u0430\u043a\u0443\u043f\u043a\u0438, \u0432 \u0440\u0430\u043c\u043a\u0430\u0445 \u043a\u043e\u0442\u043e\u0440\u043e\u0433\u043e \u043e\u0441\u0443\u0449\u0435\u0441\u0442\u0432\u043b\u044f\u0435\u0442\u0441\u044f \u043e\u0446\u0435\u043d\u043a\u0430 \u0438 \u0441\u043e\u043f\u043e\u0441\u0442\u0430\u0432\u043b\u0435\u043d\u0438\u0435 \u0437\u0430\u044f\u0432\u043e\u043a\u00bb: "

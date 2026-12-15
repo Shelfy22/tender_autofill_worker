@@ -1121,6 +1121,14 @@ def _normalize_date(value: Any) -> Any:
     text = str(value or "").strip()
     if not text:
         return value
+    # Seldon can return the end of an evaluation stage as an ISO timestamp,
+    # for example ``2026-12-24T10:00:00``.  Dates are stored internally as
+    # ISO calendar dates so that arithmetic such as resultDate + 20 days is
+    # deterministic and never depends on the time portion.
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).date().isoformat()
+    except ValueError:
+        pass
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
         return text
     match = re.search(r"(\d{1,2})\.(\d{1,2})\.(\d{4})", text)
