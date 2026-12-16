@@ -121,6 +121,10 @@ services:
       dockerfile: holding_companies/Dockerfile
     env_file: ${ENV_FILE:-.env}
     command: ["python", "-m", "app.migrate"]
+    networks:
+      - default
+      - tender-queue
+      - ai-net
     restart: "no"
 
   holding-companies-api:
