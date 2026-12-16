@@ -13,8 +13,19 @@ class HoldingTenderInput(BaseModel):
     attachmentText: str = Field(default="", max_length=1_000_000)
     attachmentName: str = Field(default="", max_length=512)
     receivedAt: str | None = Field(default=None, max_length=64)
+    # n8n should pass ``mailbox:Message-ID`` here.  The API also derives a
+    # deterministic fallback when this field is absent, so an n8n retry cannot
+    # create a second LLM job for the same input.
+    idempotencyKey: str | None = Field(default=None, max_length=1_000, validate_default=True)
 
-    @field_validator("tenderId", "emailText", "attachmentText", "attachmentName", mode="before")
+    @field_validator(
+        "tenderId",
+        "emailText",
+        "attachmentText",
+        "attachmentName",
+        "idempotencyKey",
+        mode="before",
+    )
     @classmethod
     def normalize_text(cls, value: object) -> str:
         return str(value or "").strip()

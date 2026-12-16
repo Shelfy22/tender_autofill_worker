@@ -3,27 +3,31 @@ from __future__ import annotations
 import hmac
 import uuid
 from contextlib import asynccontextmanager
-from typing import AsyncIterator
+from typing import AsyncIterator, cast
 
 import redis
 from fastapi import Depends, FastAPI, Header, HTTPException, status
-from fastapi.responses import FileResponse
 
+from app.config import get_settings
 from holding_companies.celery_app import celery_app
-from holding_companies.job_store import HoldingJobStore
 from holding_companies.models import HoldingTenderInput, HoldingTenderResult
+from holding_companies.repository import HoldingJobRepository
 from holding_companies.settings import get_holding_runtime_settings
 
 
 runtime = get_holding_runtime_settings()
 redis_client = redis.Redis.from_url(runtime.redis_url)
+repository = HoldingJobRepository(get_settings())
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    runtime.jobs_root.mkdir(parents=True, exist_ok=True)
-    yield
-    redis_client.close()
+    repository.open()
+    try:
+        yield
+    finally:
+        repository.close()
+        redis_client.close()
 
 
 app = FastAPI(
@@ -44,56 +48,67 @@ def authorize(x_api_key: str | None = Header(default=None, alias="X-API-Key")) -
 def health() -> dict[str, str]:
     if not redis_client.ping():
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Redis unavailable")
+    if not repository.ping():
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="PostgreSQL unavailable")
     return {"status": "ok"}
 
 
 @app.post("/jobs", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(authorize)])
-def create_job(payload: HoldingTenderInput) -> dict[str, str]:
+def create_job(payload: HoldingTenderInput) -> dict[str, object]:
     job_id = str(uuid.uuid4())
-    store = HoldingJobStore(runtime.jobs_root)
     try:
-        store.create(job_id, payload)
-        celery_app.send_task(
-            "holding_companies.process_tender",
-            args=[job_id],
-            task_id=str(uuid.uuid4()),
-            queue=runtime.celery_queue,
-        )
+        state, created = repository.create_or_get(job_id=job_id, payload=payload)
     except Exception as exc:
-        if store.read(job_id) is not None:
-            store.fail(job_id, f"QueuePublish:{type(exc).__name__}")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"Holding tender task was not queued: {type(exc).__name__}",
+            detail=f"Holding tender job was not saved: {type(exc).__name__}",
         ) from exc
+
+    stored_job_id = str(state["job_id"])
+    requeued = state["status"] == "failed" and repository.requeue_failed(stored_job_id)
+    if requeued:
+        state = repository.state(stored_job_id) or state
+    # A retry may reach us after Redis accepted no task (or before the first
+    # queued task starts). Publishing a duplicate is safe: the worker's atomic
+    # PostgreSQL claim lets exactly one task process the tender.
+    if created or state["status"] == "queued":
+        try:
+            celery_app.send_task(
+                "holding_companies.process_tender",
+                args=[stored_job_id],
+                task_id=str(uuid.uuid4()),
+                queue=runtime.celery_queue,
+            )
+        except Exception as exc:
+            repository.mark_queue_error(stored_job_id, f"QueuePublish:{type(exc).__name__}")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"Holding tender task was not queued: {type(exc).__name__}",
+            ) from exc
+
     return {
-        "jobId": job_id,
-        "status": "queued",
-        "statusUrl": f"/jobs/{job_id}",
-        "resultUrl": f"/jobs/{job_id}/result",
-        "reportUrl": f"/jobs/{job_id}/report",
+        "jobId": stored_job_id,
+        "status": state["status"],
+        "duplicate": not created,
+        "requeued": requeued,
+        "statusUrl": f"/jobs/{stored_job_id}",
+        "resultUrl": f"/jobs/{stored_job_id}/result",
+        "reportUrl": f"/jobs/{stored_job_id}/report",
     }
 
 
 @app.get("/jobs/{job_id}", dependencies=[Depends(authorize)])
 def get_job(job_id: str) -> dict[str, object]:
-    try:
-        state = HoldingJobStore(runtime.jobs_root).public_state(job_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found") from exc
+    state = repository.state(job_id)
     if state is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
-    return state
+    return repository.public_state(state)
 
 
 @app.get("/jobs/{job_id}/result", response_model=HoldingTenderResult, dependencies=[Depends(authorize)])
 def get_result(job_id: str) -> HoldingTenderResult:
-    store = HoldingJobStore(runtime.jobs_root)
-    try:
-        state = store.public_state(job_id)
-        result = store.result(job_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found") from exc
+    state = repository.state(job_id)
+    result = repository.result(job_id)
     if state is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
     if state.get("status") != "completed" or result is None:
@@ -102,19 +117,15 @@ def get_result(job_id: str) -> HoldingTenderResult:
 
 
 @app.get("/jobs/{job_id}/report", dependencies=[Depends(authorize)])
-def download_report(job_id: str) -> FileResponse:
-    store = HoldingJobStore(runtime.jobs_root)
-    try:
-        state = store.public_state(job_id)
-        report_path = store.report_path(job_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found") from exc
+def get_report_location(job_id: str) -> dict[str, str | None]:
+    """Return report metadata; the workbook itself is delivered to Yandex Disk."""
+
+    state = repository.state(job_id)
     if state is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
-    if state.get("status") != "completed" or not report_path.is_file():
+    if state.get("status") != "completed":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Report is not ready")
-    return FileResponse(
-        report_path,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        filename=str(state.get("reportFileName") or "holding_tender.xlsx"),
-    )
+    return {
+        "fileName": cast(str | None, state.get("report_file_name")),
+        "yandexDiskPath": cast(str | None, state.get("report_yandex_path")),
+    }

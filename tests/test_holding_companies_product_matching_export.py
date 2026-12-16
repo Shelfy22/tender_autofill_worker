@@ -45,6 +45,7 @@ def test_holding_product_matching_export_is_simplified_and_safe_for_import() -> 
     assert sheet["H2"].value == "шт"
     assert sheet["L2"].value == "Мощность: 5 кВт\nСтрана: Россия"
     assert sheet["M2"].value == "Совпадает модель: требуется ручная проверка."
-    assert sheet["N2"].value in (None, "")
+    assert sheet["N2"].value == "да / нет"
+    assert sheet["N2"].fill.fgColor.rgb == "00FFFF00"
     assert sheet["O2"].value == MATCHING_NOTE_HINT
     assert all(";" not in str(cell.value) for row in sheet.iter_rows() for cell in row)

@@ -26,7 +26,8 @@ HEADERS = [
     "Примечание о подборе",
 ]
 
-MATCHING_NOTE_HINT = "В случае если товар подобран не верно, указать детали"
+MATCHING_NOTE_HINT = "В случае ошибки в подборе товара опишите подробности"
+CORRECTNESS_CHOICE = "да / нет"
 
 
 def _value(value: Any) -> Any:
@@ -103,12 +104,17 @@ def build_holding_product_matching_workbook(
                     detail.get("positionTotalPriceRub"),
                     _catalog_characteristics_label(catalog_params),
                     result.get("Обоснование"),
-                    "",
+                    CORRECTNESS_CHOICE if first_exported_position else "",
                     MATCHING_NOTE_HINT if first_exported_position else "",
                 ]
             ]
         )
         first_exported_position = False
+
+    # The employee-facing file intentionally contains a manual choice, not a
+    # dropdown. The first row shows the accepted values as a visible hint.
+    if worksheet.max_row >= 2:
+        worksheet.cell(row=2, column=14).fill = PatternFill("solid", fgColor="FFFF00")
 
     worksheet.freeze_panes = "A2"
     worksheet.auto_filter.ref = worksheet.dimensions
