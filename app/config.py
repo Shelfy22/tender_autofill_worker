@@ -166,6 +166,9 @@ class Settings(BaseSettings):
     yandex_disk_token: SecretStr | None = None
     yandex_disk_autopodbor_path: str = "Тендеры автоподбор"
     yandex_disk_timeout_seconds: float = Field(default=60, gt=0)
+    # Holding-company product reports use the same OAuth token but must not be
+    # mixed with ordinary tender reports.
+    holding_companies_yandex_disk_autopodbor_path: str = "ХК"
 
     catalog_mode: str = "disabled"
     catalog_search_url: str | None = None

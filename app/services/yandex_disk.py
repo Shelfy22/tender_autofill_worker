@@ -18,13 +18,19 @@ class YandexDiskUpload:
 
 
 class YandexDiskUploader:
-    def __init__(self, settings: Settings, client: httpx.Client | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        client: httpx.Client | None = None,
+        *,
+        folder: str | None = None,
+    ) -> None:
         token = settings.yandex_disk_token
         if token is None or not token.get_secret_value().strip():
             raise ValueError("YANDEX_DISK_TOKEN is not configured")
-        self.folder = settings.yandex_disk_autopodbor_path.strip().strip("/")
+        self.folder = (folder or settings.yandex_disk_autopodbor_path).strip().strip("/")
         if not self.folder:
-            raise ValueError("YANDEX_DISK_AUTOPODBOR_PATH must not be empty")
+            raise ValueError("Yandex Disk report folder must not be empty")
         self._owns_client = client is None
         self.client = client or httpx.Client(
             timeout=settings.yandex_disk_timeout_seconds,
@@ -68,8 +74,9 @@ def upload_product_matching_report(
     *,
     filename: str,
     content: bytes,
+    folder: str | None = None,
 ) -> YandexDiskUpload:
-    uploader = YandexDiskUploader(settings)
+    uploader = YandexDiskUploader(settings, folder=folder)
     try:
         return uploader.upload_xlsx(filename, content)
     finally:

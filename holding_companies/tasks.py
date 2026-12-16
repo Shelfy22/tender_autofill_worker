@@ -39,6 +39,7 @@ def process_tender(self: Task, job_id: str) -> dict[str, object]:
                     settings,
                     filename=report_name,
                     content=run.workbook,
+                    folder=settings.holding_companies_yandex_disk_autopodbor_path,
                 ).remote_path
             except Exception as exc:
                 logger.exception(

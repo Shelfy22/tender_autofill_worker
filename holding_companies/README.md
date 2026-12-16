@@ -121,7 +121,8 @@ turn a tender into a rejection.
 docker compose --profile holding-companies up -d --build holding-companies-api holding-companies-worker
 ~~~
 
-The container uses the same LLM and catalog variables as the main service.
+The container uses the same PostgreSQL, LLM, catalog and Yandex Disk token as
+the main service.
 Additional variables:
 
 ~~~
@@ -129,4 +130,5 @@ HOLDING_COMPANIES_API_PORT=8010
 HOLDING_COMPANIES_CELERY_QUEUE=holding-companies
 HOLDING_COMPANIES_SOFT_TIME_LIMIT_SECONDS=1800
 HOLDING_COMPANIES_HARD_TIME_LIMIT_SECONDS=1920
+HOLDING_COMPANIES_YANDEX_DISK_AUTOPODBOR_PATH=ХК
 ~~~

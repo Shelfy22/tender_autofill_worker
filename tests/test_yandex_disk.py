@@ -71,3 +71,13 @@ def test_upload_xlsx_creates_folder_and_uploads_with_overwrite() -> None:
         ),
         ("PUT", "https://upload.example.test/one-time", None, b"xlsx-content"),
     ]
+
+
+def test_upload_xlsx_can_use_separate_holding_company_folder() -> None:
+    client = FakeYandexClient()
+    uploader = YandexDiskUploader(settings(), client=client, folder="ХК")  # type: ignore[arg-type]
+
+    result = uploader.upload_xlsx("2000526719.xlsx", b"xlsx-content")
+
+    assert result.remote_path == "disk:/ХК/2000526719.xlsx"
+    assert client.calls[0][2] == {"path": "disk:/ХК"}
