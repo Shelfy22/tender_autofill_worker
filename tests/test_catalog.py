@@ -135,9 +135,17 @@ def test_qdrant_uses_remote_rest_query_api() -> None:
     def handle(request: httpx.Request) -> httpx.Response:
         assert request.url.raw_path == b"/collections/products%2Fcurrent/points/query"
         assert request.headers["api-key"] == "secret"
-        body = request.read().decode("utf-8")
-        assert '"query":[0.1,0.2]' in body
-        assert '"limit":5' in body
+        body = json.loads(request.read())
+        assert body["query"] == [0.1, 0.2]
+        assert body["limit"] == 5
+        assert body["filter"] == {
+            "must_not": [
+                {
+                    "key": "metadata.inactive_all_warehouses",
+                    "match": {"value": True},
+                }
+            ]
+        }
         return httpx.Response(
             200,
             json={
@@ -369,6 +377,34 @@ def test_normalize_qdrant_text_payload_preserves_all_prices_and_ids() -> None:
     ]
     assert all(candidate["priceSourceField"] == "payload.metadata.price" for candidate in normalized)
     assert all(candidate["currency"] == "RUB" for candidate in normalized)
+
+
+def test_normalize_qdrant_candidates_excludes_only_all_n_warehouse_departures() -> None:
+    def candidate(point_id: str, departures: object) -> dict[str, object]:
+        metadata = {
+            "id": point_id,
+            "name": f"Товар {point_id}",
+            "params": {"Уходимость": departures},
+        }
+        return {
+            "id": point_id,
+            "payload": {
+                "text": json.dumps(
+                    {"id": point_id, "pageContent": metadata["name"], "metadata": metadata},
+                    ensure_ascii=False,
+                )
+            },
+        }
+
+    normalized = normalize_qdrant_candidates(
+        [
+            candidate("all-n", {"lc_11": "N", "lc_12": "N"}),
+            candidate("regional-stock", {"lc_11": "N", "lc_12": "Z1", "lc_13": "S"}),
+            candidate("unknown", {}),
+        ]
+    )
+
+    assert [item["pointId"] for item in normalized] == ["regional-stock", "unknown"]
 
 
 def test_selection_uses_only_selected_product_price_not_all_candidate_prices() -> None:

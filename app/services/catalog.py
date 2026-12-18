@@ -24,6 +24,22 @@ if TYPE_CHECKING:
 MAX_PRODUCT_SOURCE_REFERENCES = 50
 
 
+def _qdrant_catalog_filter() -> dict[str, Any]:
+    """Exclude only catalogue points explicitly marked unavailable everywhere.
+
+    Old points without this derived payload field must remain searchable until
+    the catalogue has been fully reindexed.
+    """
+    return {
+        "must_not": [
+            {
+                "key": "metadata.inactive_all_warehouses",
+                "match": {"value": True},
+            }
+        ]
+    }
+
+
 NOT_FOUND = ProductMatch(
     **{
         "Артикул": None,
@@ -107,6 +123,32 @@ def _catalog_id_from_url(value: Any) -> str | None:
     return match.group(1).strip() if match else None
 
 
+def _departure_availability(params: dict[str, Any]) -> bool | None:
+    """Return False only when every recorded warehouse departure is ``N``.
+
+    ``Уходимость`` is a dynamic map: its ``lc_*`` keys depend on the regional
+    warehouses present in the catalogue export.  Missing or malformed data is
+    deliberately kept as unknown, rather than treated as unavailable.
+    """
+    departures_value: Any = None
+    for key, value in params.items():
+        if str(key).strip().casefold().replace("ё", "е") == "уходимость":
+            departures_value = value
+            break
+    departures = _json_object(departures_value)
+    if not departures:
+        return None
+
+    warehouse_values = [
+        value
+        for key, value in departures.items()
+        if str(key).strip().casefold().startswith("lc_")
+    ]
+    if not warehouse_values:
+        return None
+    return not all(str(value).strip().upper() == "N" for value in warehouse_values)
+
+
 def normalize_qdrant_candidates(candidates: Any) -> list[dict[str, Any]]:
     """Convert Qdrant/n8n document payloads into a stable, compact selection contract."""
     raw_items = candidates
@@ -178,6 +220,15 @@ def normalize_qdrant_candidates(candidates: Any) -> list[dict[str, Any]]:
         )
         available_value, _ = _first_value(sources, ("available", "inStock", "in_stock"))
         params_value, _ = _first_value(sources, ("params", "parameters", "Характеристики"))
+        params = _json_object(params_value) or {}
+
+        # ``available`` is not a reliable supply flag in this catalogue.  The
+        # actual business rule is warehouse departure: exclude only products
+        # that have at least one lc_* value and all of them are N.  This runs
+        # before shortlist construction and the catalog-selection LLM, for
+        # both public tenders and holding-company tenders.
+        if _departure_availability(params) is False:
+            continue
 
         normalized.append(
             {
@@ -192,7 +243,7 @@ def normalize_qdrant_candidates(candidates: Any) -> list[dict[str, Any]]:
                 or ("RUB" if unit_price is not None else None),
                 "priceSourceField": price_source_field if unit_price is not None else "",
                 "available": _normalize_available(available_value),
-                "params": _json_object(params_value) or {},
+                "params": params,
                 "score": raw.get("score"),
                 "matchedQueries": raw.get("matchedQueries")
                 if isinstance(raw.get("matchedQueries"), list)
@@ -933,6 +984,7 @@ class CatalogMatcher:
         query_body: dict[str, Any] = {
             "query": vector,
             "limit": self.settings.qdrant_top_k,
+            "filter": _qdrant_catalog_filter(),
             "with_payload": True,
             "with_vector": False,
         }
@@ -963,6 +1015,7 @@ class CatalogMatcher:
                     json_body={
                         "vector": legacy_vector,
                         "limit": self.settings.qdrant_top_k,
+                        "filter": _qdrant_catalog_filter(),
                         "with_payload": True,
                         "with_vector": False,
                     },
@@ -979,13 +1032,17 @@ class CatalogMatcher:
             for point in raw_points:
                 if not isinstance(point, dict):
                     continue
-                candidates.append(
-                    {
-                        "score": point.get("score"),
-                        "id": str(point.get("id")),
-                        "payload": point.get("payload") or {},
-                    }
-                )
+                candidate = {
+                    "score": point.get("score"),
+                    "id": str(point.get("id")),
+                    "payload": point.get("payload") or {},
+                }
+                # The new Qdrant filter works after catalogue reindexing.
+                # Keep the same exclusion locally for existing points, whose
+                # nested departure map is stored inside serialized metadata.
+                if not normalize_qdrant_candidates([candidate]):
+                    continue
+                candidates.append(candidate)
             return candidates
         except SoftTimeLimitExceeded:
             raise

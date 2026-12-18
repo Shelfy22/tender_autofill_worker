@@ -290,6 +290,39 @@ def test_mounting_cost_or_documentation_is_not_supply_with_work() -> None:
         assert SUPPLY_WORK_REASON not in [reason.reason for reason in reasons]
 
 
+def test_mounting_components_and_connection_cables_are_not_supply_with_work() -> None:
+    text = (
+        "Поставщик обязан выполнить поставку оборудования, включая монтажные комплекты "
+        "для стоек 19 дюймов, направляющие для монтажа в стойку и кабели питания "
+        "для подключения блоков питания."
+    )
+
+    reasons, _ = calculate_hard_reasons(
+        job(),
+        {"initialPrice": 2_000_000},
+        product_check(total=1),
+        text,
+    )
+
+    assert SUPPLY_WORK_REASON not in [reason.reason for reason in reasons]
+
+
+def test_direct_mounting_duty_remains_supply_with_work_with_mounting_kit() -> None:
+    text = (
+        "В состав поставки входит монтажный комплект. Поставщик обязан выполнить "
+        "монтаж оборудования на объекте заказчика."
+    )
+
+    reasons, _ = calculate_hard_reasons(
+        job(),
+        {"initialPrice": 2_000_000},
+        product_check(total=1),
+        text,
+    )
+
+    assert SUPPLY_WORK_REASON in [reason.reason for reason in reasons]
+
+
 def test_generic_subject_phrase_without_supplier_duty_is_not_supply_with_work() -> None:
     text = (
         "\u0412 \u0442\u0438\u043f\u043e\u0432\u044b\u0445 \u0443\u0441\u043b\u043e\u0432\u0438\u044f\u0445 \u043f\u0440\u0435\u0434\u043c\u0435\u0442 \u043f\u043e\u0441\u0442\u0430\u0432\u043a\u0438 \u043c\u043e\u0436\u0435\u0442 \u0432\u043a\u043b\u044e\u0447\u0430\u0442\u044c \u043c\u043e\u043d\u0442\u0430\u0436 \u0438 \u043f\u0443\u0441\u043a\u043e\u043d\u0430\u043b\u0430\u0434\u043a\u0443. "
@@ -391,6 +424,50 @@ def test_llm_cannot_reintroduce_storage_after_missing_documents_as_consignment()
     assert fields["tenderStatus"] == "Согласовано ИИ"
     assert "tenderStatusReason" not in fields
     assert decision["llmReasonCandidates"] == []
+
+
+def test_nuclear_safety_class_3n_for_supplied_valve_triggers_atomic_acceptance() -> None:
+    text = (
+        "Поставка клапана запорного сильфонного. Класс безопасности по НП-001-15 — 3Н. "
+        "Клапан относится к элементам, влияющим на безопасность объектов использования атомной энергии."
+    )
+
+    reasons, _ = calculate_hard_reasons(job(), {}, product_check(), text)
+
+    assert "Номенклатура. Атомная приемка" in _reason_names(reasons)
+
+
+def test_reverse_nuclear_safety_class_notation_triggers_atomic_acceptance() -> None:
+    reasons, _ = calculate_hard_reasons(
+        job(),
+        {},
+        product_check(),
+        "Закупается регулирующий клапан, 2 класс безопасности.",
+    )
+
+    assert "Номенклатура. Атомная приемка" in _reason_names(reasons)
+
+
+def test_nuclear_safety_class_4_does_not_trigger_atomic_acceptance() -> None:
+    reasons, _ = calculate_hard_reasons(
+        job(),
+        {},
+        product_check(),
+        "Класс безопасности по НП-001-15 — 4Н.",
+    )
+
+    assert "Номенклатура. Атомная приемка" not in _reason_names(reasons)
+
+
+def test_general_list_of_safety_classes_does_not_trigger_atomic_acceptance() -> None:
+    reasons, _ = calculate_hard_reasons(
+        job(),
+        {},
+        product_check(),
+        "Всего выделяют классы безопасности 1, 2, 3 и 4 для различных объектов.",
+    )
+
+    assert "Номенклатура. Атомная приемка" not in _reason_names(reasons)
 
 
 def test_unresolved_product_audit_does_not_create_disabled_coverage_rejection() -> None:
@@ -1415,6 +1492,7 @@ def test_decision_prompt_distinguishes_supply_work_from_expertise() -> None:
     assert "входят в комплектность" in prompt
     assert "Не считать обязательным ЗИП" in prompt
     assert "Регион регистрации" in prompt
+    assert "Контекст доказательства" in prompt
 
 
 def test_decision_prompt_uses_document_reason_hits_as_compact_semantic_facts() -> None:
@@ -1703,6 +1781,40 @@ def test_market_research_rejects_only_commercial_tenders() -> None:
     assert checks["marketResearchCheck"]["triggered"] is True
 
 
+def test_market_research_phrase_is_suppressed_for_competitive_procurement() -> None:
+    text = (
+        "В справочной части приведён анализ рынка. Претендент участвует в конкурентной "
+        "процедуре по выбору контрагента для заключения договора. В случае признания "
+        "победителем конкурентной процедуры претендент обязан подписать проект договора."
+    )
+
+    reasons, checks = calculate_hard_reasons(
+        job(report_id=3),
+        {},
+        product_check(total=1),
+        text,
+        document_context={"documentsFound": 4, "documentationMissing": False},
+    )
+
+    assert MARKET_RESEARCH_REASON not in [reason.reason for reason in reasons]
+    assert checks["marketResearchCheck"]["detectedInText"] is True
+    assert checks["marketResearchCheck"]["suppressedByCompetitiveProcurement"] is True
+    assert "конкурентной процедуре" in checks["marketResearchCheck"]["competitiveProcurementEvidence"]
+
+
+def test_generic_market_analysis_without_direct_preliminary_purpose_does_not_reject() -> None:
+    reasons, checks = calculate_hard_reasons(
+        job(report_id=3),
+        {},
+        product_check(total=1),
+        "В отчёте приведён анализ рынка поставщиков за предыдущий период.",
+    )
+
+    assert MARKET_RESEARCH_REASON not in [reason.reason for reason in reasons]
+    assert checks["marketResearchCheck"]["detectedInText"] is True
+    assert checks["marketResearchCheck"]["directPurposeEvidence"] is None
+
+
 def test_223_without_documents_rejects_by_documentation_not_market_research() -> None:
     reasons, _ = calculate_hard_reasons(
         job(report_id=1),
@@ -1779,6 +1891,36 @@ def test_llm_cannot_restore_market_research_reason_for_223_or_44_fz() -> None:
         assert "tenderStatusReason" not in fields
         assert decision["llmReasonCandidates"] == []
         assert decision["marketResearchReasonSuppressed"] is True
+
+
+def test_llm_cannot_restore_market_research_for_competitive_procurement() -> None:
+    llm_decision = LlmDecision(
+        decision="reject",
+        primaryReason=MARKET_RESEARCH_REASON,
+        detectedReasons=[
+            DecisionReason(
+                reason=MARKET_RESEARCH_REASON,
+                evidence="Анализ рынка поставщиков приведен в справочной части.",
+                confidence="high",
+            )
+        ],
+    )
+
+    fields, _, decision = apply_final_decision(
+        fields={},
+        meta={},
+        product_check=product_check(total=1),
+        hard_reasons=[],
+        counterparty_lookup={"status": "matched"},
+        llm_decision=llm_decision,
+        report_id=3,
+        market_research_suppressed_by_competitive_procurement=True,
+    )
+
+    assert fields["tenderStatus"] == "Согласовано ИИ"
+    assert "tenderStatusReason" not in fields
+    assert decision["llmReasonCandidates"] == []
+    assert decision["marketResearchReasonSuppressed"] is True
 
 
 def test_prompt_excludes_market_research_from_allowed_reasons_for_223() -> None:

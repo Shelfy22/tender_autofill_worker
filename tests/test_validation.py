@@ -224,6 +224,20 @@ def test_pp_1875_national_regime_boilerplate_does_not_create_goz() -> None:
     assert meta["stateDefenseOrder"]["evidence"] == "Нет прямого упоминания ГОЗ или 275-ФЗ"
 
 
+def test_general_procurement_policy_goz_clause_does_not_create_goz() -> None:
+    text = (
+        "Не подлежат размещению в ЕИС информация о закупках товаров, работ, услуг, "
+        "сведения о которых составляют государственную тайну, информация о закупке, "
+        "осуществляемой в рамках выполнения государственного оборонного заказа в целях "
+        "обеспечения обороны и безопасности Российской Федерации."
+    )
+
+    fields, meta, _ = validate_fields(job_with_lot(""), None, text, [])
+
+    assert fields["stateDefenseOrder"] == "no"
+    assert meta["stateDefenseOrder"]["evidence"] == "Нет прямого упоминания ГОЗ или 275-ФЗ"
+
+
 def test_real_goz_after_pp_1875_boilerplate_is_not_lost() -> None:
     text = (
         "По ПП № 1875 применяются ограничения, в том числе к закупкам в рамках "

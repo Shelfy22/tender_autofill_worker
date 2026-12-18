@@ -466,6 +466,7 @@ def test_document_analyzer_prompt_distinguishes_documents_from_works_and_zip() -
     assert "stateDefenseOrder" in prompt
     assert "specialAccount" in prompt
     assert "ГОЗ/275-ФЗ" in prompt
+    assert "Контекст доказательства" in prompt
     assert "nationalRegime" in prompt
     assert "minimum_share" not in prompt
     assert "Вид защитной меры" not in prompt
@@ -473,6 +474,21 @@ def test_document_analyzer_prompt_distinguishes_documents_from_works_and_zip() -
     assert "quantities across two or" not in prompt
     assert "Поля временно исключены заказчиком" in prompt
     assert "Не возвращай coverage" in prompt
+
+
+def test_field_extraction_fallback_prompt_has_contextual_evidence_rule() -> None:
+    client = object.__new__(LlmClient)
+    captured: dict[str, object] = {}
+
+    def fake_json_call(**values: object) -> ExtractedFieldsResponse:
+        captured.update(values)
+        return ExtractedFieldsResponse()
+
+    client.json_call = fake_json_call  # type: ignore[method-assign]
+
+    client.extract_fields("Текст документа")
+
+    assert "Контекст доказательства" in str(captured["prompt"])
 
 
 @pytest.mark.archived

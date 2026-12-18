@@ -592,6 +592,11 @@ class TenderPipeline:
                     counterparty_lookup=counterparty_lookup,
                     llm_decision=llm_decision,
                     report_id=job.report_id,
+                    market_research_suppressed_by_competitive_procurement=bool(
+                        checks.get("marketResearchCheck", {}).get(
+                            "suppressedByCompetitiveProcurement"
+                        )
+                    ),
                 ),
             )
 

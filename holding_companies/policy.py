@@ -18,6 +18,7 @@ MILITARY_ACCEPTANCE_REASON = "Номенклатура. Военная приё�
 ATOMIC_ACCEPTANCE_REASON = "Номенклатура. Атомная приёмка"
 SUPPLY_WORK_REASON = "Номенклатура. Поставка с работами"
 INDIVISIBLE_LOT_REASON = "Лот неделимый. Не можем скомплектовать более 20% номенклатуры"
+ASSORTMENT_COVERAGE_REASON = "Номенклатура. Не удалось сформировать 80% номенклатуры"
 
 STATUS_REASONS: frozenset[str] = frozenset(
     {
@@ -86,6 +87,20 @@ def _indivisible_lot_not_covered(
     coverage = product_check.get("coveragePercent")
     return (
         extraction.lotDivisible is False
+        and product_check.get("catalogPositionLimitApplied") is not True
+        and isinstance(coverage, (int, float))
+        and not isinstance(coverage, bool)
+        and coverage < 80
+    )
+
+
+def _assortment_coverage_not_met(product_check: dict[str, object]) -> bool:
+    """Require a full catalog result before rejecting for insufficient coverage."""
+    coverage = product_check.get("coveragePercent")
+    status = str(product_check.get("status") or "").strip()
+    return (
+        product_check.get("catalogPositionLimitApplied") is not True
+        and (not status or status == "evaluated")
         and isinstance(coverage, (int, float))
         and not isinstance(coverage, bool)
         and coverage < 80
@@ -108,6 +123,14 @@ def resolve_status(
         return HoldingDecision(
             status="Отказано",
             reason=INDIVISIBLE_LOT_REASON,
+            note=" ".join(dict.fromkeys(note_parts)),
+            warnings=warnings,
+        )
+
+    if _assortment_coverage_not_met(product_check or {}):
+        return HoldingDecision(
+            status="Отказано",
+            reason=ASSORTMENT_COVERAGE_REASON,
             note=" ".join(dict.fromkeys(note_parts)),
             warnings=warnings,
         )

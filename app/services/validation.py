@@ -173,10 +173,6 @@ _GOZ_DIRECT_PATTERN = re.compile(
     r"\b275\s*[-\u2011\u2013\u2014]?\s*\u0444\u0437\b)",
     re.IGNORECASE,
 )
-_GOZ_275_FZ_PATTERN = re.compile(
-    r"\b275\s*[-\u2011\u2013\u2014]?\s*\u0444\u0437\b",
-    re.IGNORECASE,
-)
 _GOZ_NATIONAL_REGIME_TEMPLATE_PATTERN = re.compile(
     r"(?:"
     r"(?:(?:\u043f\u043e\u0441\u0442\u0430\u043d\u043e\u0432\u043b\u0435\u043d\w*|\u043f\u043f)"
@@ -184,6 +180,29 @@ _GOZ_NATIONAL_REGIME_TEMPLATE_PATTERN = re.compile(
     r"|(?:\u043f\u0435\u0440\u0435\u0447\u043d\w*\s+\u0441\u043e\u0433\u043b\u0430\u0441\u043d\u043e\s+\u043f\u0440\u0438\u043b\u043e\u0436\u0435\u043d\w*\s+\u2116?\s*1\s+(?:\u043a\s+)?\u043f\u043e\u0441\u0442\u0430\u043d\u043e\u0432\u043b\u0435\u043d\w*)"
     r"|(?:\u0437\u0430\u043a\u0443\u043f\u043e\u043a\s+\u0432\s+\u0440\u0430\u043c\u043a\u0430\u0445\s+\u0433\u043e\u0441\u0443\u0434\u0430\u0440\u0441\u0442\u0432\u0435\u043d\u043d\w*\s+\u043e\u0431\u043e\u0440\u043e\u043d\u043d\w*\s+\u0437\u0430\u043a\u0430\u0437\w*"
     r"\s+\u0434\u043b\u044f\s+\u0432\u044b\u043f\u043e\u043b\u043d\u0435\u043d\u0438\w*\s+\u043c\u0435\u0440\u043e\u043f\u0440\u0438\u044f\u0442\u0438\w*\s+\u0433\u043e\u0441\u0443\u0434\u0430\u0440\u0441\u0442\u0432\u0435\u043d\u043d\w*\s+\u043f\u0440\u043e\u0433\u0440\u0430\u043c\u043c\w*)"
+    r")",
+    re.IGNORECASE,
+)
+_GOZ_GENERAL_POLICY_CONTEXT_PATTERN = re.compile(
+    r"(?:положени\w*\s+о\s+закупк|общ\w*\s+положени|"
+    r"информац\w*\s+о\s+закупк|сведени\w*\s+о\s+закупк|"
+    r"не\s+подлеж\w*\s+размещен|государственн\w*\s+тайн|"
+    r"перечн\w*\s+исключен|сфер\w*\s+действи\w*)",
+    re.IGNORECASE,
+)
+_GOZ_TENDER_SPECIFIC_CONTEXT_PATTERN = re.compile(
+    r"(?:"
+    r"(?:настоящ\w*|данн\w*|текущ\w*|предмет\w*)[^.\n]{0,80}?"
+    r"(?:закупк\w*|тендер\w*|договор\w*|контракт\w*|поставк\w*)"
+    r"|(?:закупк\w*|тендер\w*|договор\w*|контракт\w*|поставк\w*)"
+    r"[^.\n]{0,120}?(?:осуществля\w*|провод\w*|выполня\w*|исполня\w*|"
+    r"заключа\w*|поставля\w*)[^.\n]{0,120}?"
+    r"(?:гоз|гособоронзаказ|государственн\w*\s+оборонн\w*\s+заказ|"
+    r"275\s*[-‑–—]?\s*фз)"
+    r"|(?:гоз|гособоронзаказ|государственн\w*\s+оборонн\w*\s+заказ|"
+    r"275\s*[-‑–—]?\s*фз)[^.\n]{0,120}?"
+    r"(?:настоящ\w*|данн\w*|текущ\w*|предмет\w*|договор\w*|контракт\w*|"
+    r"поставк\w*|закупк\w*|тендер\w*)"
     r")",
     re.IGNORECASE,
 )
@@ -678,16 +697,33 @@ def _is_national_regime_goz_template(text: str, match: re.Match[str]) -> bool:
     return bool(_GOZ_NATIONAL_REGIME_TEMPLATE_PATTERN.search(sentence))
 
 
+def _goz_sentence(text: str, match: re.Match[str]) -> str:
+    sentence_start = max(text.rfind(".", 0, match.start()), text.rfind("\n", 0, match.start()))
+    sentence_end_candidates = [
+        position
+        for position in (text.find(".", match.end()), text.find("\n", match.end()))
+        if position >= 0
+    ]
+    sentence_end = min(sentence_end_candidates) if sentence_end_candidates else len(text)
+    return text[sentence_start + 1:sentence_end]
+
+
+def _is_current_tender_goz_context(text: str, match: re.Match[str]) -> bool:
+    """Reject generic regulation clauses even when they contain GOZ or 275-FZ."""
+
+    sentence = _goz_sentence(text, match)
+    if _GOZ_GENERAL_POLICY_CONTEXT_PATTERN.search(sentence):
+        return False
+    return bool(_GOZ_TENDER_SPECIFIC_CONTEXT_PATTERN.search(sentence))
+
+
 def _direct_goz_evidence(text: str) -> str:
     normalized = str(text or "")
     for match in _GOZ_DIRECT_PATTERN.finditer(normalized):
-        # An explicit reference to the GOZ law stays sufficient evidence. Other
-        # GOZ wording may be merely the PP 1875 national-regime boilerplate.
-        if _GOZ_275_FZ_PATTERN.fullmatch(match.group(0)):
-            return match.group(0)
         if _is_national_regime_goz_template(normalized, match):
             continue
-        return match.group(0)
+        if _is_current_tender_goz_context(normalized, match):
+            return match.group(0)
     return ""
 
 

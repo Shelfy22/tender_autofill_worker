@@ -56,3 +56,37 @@ def test_indivisible_lot_rejection_requires_explicit_indivisibility_and_low_cove
 
     assert decision.status == "\u041e\u0442\u043a\u0430\u0437\u0430\u043d\u043e"
     assert decision.reason == policy.INDIVISIBLE_LOT_REASON
+
+
+def test_low_complete_coverage_rejects_holding_tender_regardless_of_lot_divisibility() -> None:
+    extraction = HoldingTenderExtraction(lotDivisible=True)
+
+    decision = policy.resolve_status(
+        extraction,
+        "\u041f\u043e\u043a\u0440\u044b\u0442\u0438\u0435 \u0430\u0441\u0441\u043e\u0440\u0442\u0438\u043c\u0435\u043d\u0442\u0430 60% (3 \u0438\u0437 5).",
+        product_check={
+            "status": "evaluated",
+            "coveragePercent": 60.0,
+            "catalogPositionLimitApplied": False,
+        },
+    )
+
+    assert decision.status == "\u041e\u0442\u043a\u0430\u0437\u0430\u043d\u043e"
+    assert decision.reason == policy.ASSORTMENT_COVERAGE_REASON
+
+
+def test_sampled_coverage_never_rejects_holding_tender() -> None:
+    extraction = HoldingTenderExtraction(lotDivisible=True)
+
+    decision = policy.resolve_status(
+        extraction,
+        "\u041f\u043e\u043a\u0440\u044b\u0442\u0438\u0435 \u0440\u0430\u0441\u0441\u0447\u0438\u0442\u0430\u043d\u043e \u043f\u043e \u0447\u0430\u0441\u0442\u0438 \u043f\u043e\u0437\u0438\u0446\u0438\u0439.",
+        product_check={
+            "status": "evaluated",
+            "coveragePercent": 40.0,
+            "catalogPositionLimitApplied": True,
+        },
+    )
+
+    assert decision.status == "\u0421\u043e\u0433\u043b\u0430\u0441\u043e\u0432\u0430\u043d\u043e"
+    assert decision.reason == ""

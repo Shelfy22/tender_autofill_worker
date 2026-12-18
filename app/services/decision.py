@@ -8,6 +8,7 @@ from typing import Any
 
 from app.models import LlmDecision, NormalizedJob
 from app.services.field_policy import is_decision_reason_enabled
+from app.services.field_prompts import CONTEXTUAL_EVIDENCE_RULE
 
 
 REASONS = [
@@ -84,6 +85,33 @@ SEMANTIC_REVIEWABLE_HARD_REASONS = frozenset(
 
 _MARKET_RESEARCH_FILENAME_PATTERN = re.compile(
     r"(?:^|[\s_.-])маркетингов(?:ое|ые)\s+исследовани(?:е|я)(?:[\s_.-]|$)",
+    re.IGNORECASE,
+)
+_MARKET_RESEARCH_TERM_PATTERN = re.compile(
+    r"\b(опрос\s+рынка|мониторинг\s+рынка|анализ\s+рынка|"
+    r"маркетингов(?:ое|ого)\s+исследовани[ея]|исследование\s+рынка|"
+    r"анонс\s+закупки|ким)\b",
+    re.IGNORECASE,
+)
+_MARKET_RESEARCH_DIRECT_PURPOSE_PATTERN = re.compile(
+    r"\b(?:предварительн[а-яё]*|сбор\s+(?:ценов[а-яё]*\s+информац|коммерческ[а-яё]*\s+предложен)|"
+    r"запрос\s+ценов[а-яё]*\s+информац|не\s+явля[а-яё]*\s+закупк|"
+    r"не\s+влеч[а-яё]*\s+заключени[яе]\s+договор|без\s+заключени[яе]\s+договор)\b",
+    re.IGNORECASE,
+)
+_MARKET_RESEARCH_CURRENT_PROCEDURE_PATTERN = re.compile(
+    r"\b(?:предмет|цель|вид|наименование)\s+(?:текущей\s+)?(?:закупки|процедуры)"
+    r"\s*[:–—-]?\s*(?:предварительн[а-яё]*\s+)?"
+    r"(?:опрос\s+рынка|мониторинг\s+рынка|анализ\s+рынка|"
+    r"маркетингов(?:ое|ого)\s+исследовани[ея]|исследование\s+рынка|"
+    r"анонс\s+закупки|ким)\b",
+    re.IGNORECASE,
+)
+_COMPETITIVE_PROCUREMENT_PATTERN = re.compile(
+    r"\b(?:конкурентн[а-яё]*\s+процедур[а-яё]*\s+по\s+выбор[а-яё]*\s+контрагент[а-яё]*|"
+    r"признан[а-яё]*\s+победител[а-яё]*\s+конкурентн[а-яё]*\s+процедур|"
+    r"победител[а-яё]*[\s\S]{0,160}?подписа[а-яё]*[\s\S]{0,100}?проект\s+договор|"
+    r"заключени[яе]\s+договор[а-яё]*\s+с\s+победител[а-яё]*)\b",
     re.IGNORECASE,
 )
 
@@ -328,6 +356,21 @@ _SUPPLY_WORK_EXPLICIT_EXECUTION_PATTERN = re.compile(
     rf"{_SUPPLIER_TERM}",
     re.IGNORECASE,
 )
+_SUPPLY_WORK_COMPONENT_PATTERN = re.compile(
+    r"\b(?:монтажн[а-яё]*\s+(?:комплект|рельс[а-яё]*|направляющ[а-яё]*|"
+    r"креп[её]ж[а-яё]*|креплени[яе])|направляющ[а-яё]*\s+для\s+монтаж[а-яё]*|"
+    r"(?:кабел[а-яё]*|шнур[а-яё]*)\s+(?:питани[яе]|подключени[яе]))\b",
+    re.IGNORECASE,
+)
+_SUPPLY_WORK_CONCRETE_EXECUTION_PATTERN = re.compile(
+    rf"{_SUPPLIER_TERM}[\s\S]{{0,120}}?{_SUPPLY_WORK_EXECUTION_VERB}"
+    r"(?!\s+поставк[а-яё]*)"
+    r"[\s\S]{0,100}?(?:шеф[-\s]?монтаж[а-яё]*|"
+    r"монтаж[а-яё]*\b(?!\s+(?:комплект|рельс[а-яё]*|направляющ[а-яё]*|"
+    r"креп[её]ж[а-яё]*|креплени[яе]))|установк[а-яё]*|"
+    r"пуско?-?наладк[а-яё]*|ввод\s+в\s+эксплуатацию)",
+    re.IGNORECASE,
+)
 _SUPPLY_WORK_EXCLUSION_PATTERN = re.compile(
     r"(?:эксперт[а-яё]*|экспертиз[а-яё]*|"
     r"(?:проверк[а-яё]*|контрол[а-яё]*)\s+качеств[а-яё]*|"
@@ -568,6 +611,14 @@ def _find_supply_work_evidence(text: str) -> str | None:
             # price without assigning the work to this supplier.  This refusal
             # reason needs a direct supplier/contractor execution statement.
             if not explicit_execution:
+                continue
+            # Mounting kits, rails, guides and connection cables are physical
+            # product components. A broad phrase such as "execute the supply,
+            # including mounting kits" must not be treated as work.
+            if (
+                _SUPPLY_WORK_COMPONENT_PATTERN.search(context)
+                and not _SUPPLY_WORK_CONCRETE_EXECUTION_PATTERN.search(context)
+            ):
                 continue
             if (
                 _SUPPLY_WORK_DOCUMENT_TRANSFER_PATTERN.search(context)
@@ -811,6 +862,36 @@ def _find_repair_kit_product_evidence(product_check: dict[str, Any]) -> str | No
     return None
 
 
+_ATOMIC_SAFETY_CLASS_PATTERNS = (
+    re.compile(
+        r"\bкласс\s+безопасности(?:\s+по\s+нп\s*[-–]?\s*001\s*[-–]?\s*15)?"
+        r"\s*[-:–—]?\s*([1-3])\s*[нh]?\b"
+        r"(?!\s*(?:[-–/,]\s*[1-4]))",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b([1-3])\s*[нh]?\s+класс(?:а)?\s+безопасности\b"
+        r"(?!\s*(?:[-–/,]\s*[1-4]))",
+        re.IGNORECASE,
+    ),
+)
+
+
+def _find_atomic_safety_class_evidence(text: str) -> str | None:
+    """Find a supplied item's nuclear safety class 1–3, including 3Н.
+
+    Class 4 is intentionally excluded: it is the class the company can
+    supply.  A range or a generic list of classes is not evidence of the
+    required class for this procurement.
+    """
+    source = text or ""
+    for pattern in _ATOMIC_SAFETY_CLASS_PATTERNS:
+        match = pattern.search(source)
+        if match is not None:
+            return _snippet(source, match)
+    return None
+
+
 def _voltage_text_snippet(text: str, start: int, end: int, radius: int = 120) -> str:
     return re.sub(r"\s+", " ", text[max(0, start - radius): end + radius]).strip()
 
@@ -962,6 +1043,31 @@ def _find_market_research_filename(
     return None
 
 
+def _find_market_research_text_evidence(text: str) -> tuple[str | None, str | None]:
+    """Return market-research evidence unless the same tender is competitive.
+
+    Generic wording in a form, template, or regulatory paragraph is not enough.
+    A direct market-research purpose may be used only when no evidence says
+    that this procedure selects a winner or concludes a contract.
+    """
+    source = text or ""
+    competitive_match = _COMPETITIVE_PROCUREMENT_PATTERN.search(source)
+    if competitive_match is not None:
+        return None, _snippet(source, competitive_match)
+
+    term_match = _MARKET_RESEARCH_TERM_PATTERN.search(source)
+    if term_match is None:
+        return None, None
+
+    context = _work_context(source, term_match, maximum_length=1_000)
+    if (
+        _MARKET_RESEARCH_DIRECT_PURPOSE_PATTERN.search(context)
+        or _MARKET_RESEARCH_CURRENT_PROCEDURE_PATTERN.search(context)
+    ):
+        return context, None
+    return None, None
+
+
 def calculate_hard_reasons(
     job: NormalizedJob,
     fields: dict[str, Any],
@@ -1059,7 +1165,25 @@ def calculate_hard_reasons(
     for pattern, reason, priority in patterns:
         match = re.search(pattern, all_text, re.I)
         if match:
+            matched_text = match.group(0)
+            if (
+                "атом" in reason.lower()
+                and "класс" in matched_text.lower()
+                and _find_atomic_safety_class_evidence(matched_text) is None
+            ):
+                # The legacy pattern also matches class 4.  It is a supplied
+                # class and must not create an atomic-acceptance rejection.
+                continue
             _add(reasons, reason, _snippet(all_text, match), priority)
+
+    atomic_safety_class_evidence = _find_atomic_safety_class_evidence(all_text)
+    if atomic_safety_class_evidence:
+        _add(
+            reasons,
+            "Номенклатура. Атомная приемка",
+            atomic_safety_class_evidence,
+            75,
+        )
 
     payment_dependency_evidence = _find_payment_dependency_evidence(all_text)
     if payment_dependency_evidence:
@@ -1105,17 +1229,14 @@ def calculate_hard_reasons(
     if repair_kit_evidence:
         _add(reasons, REPAIR_KIT_REASON, repair_kit_evidence, 65)
 
-    market_research_match = re.search(
-        r"\b(опрос\s+рынка|мониторинг\s+рынка|анализ\s+рынка|"
-        r"маркетингов(?:ое|ого)\s+исследовани[ея]|исследование\s+рынка|"
-        r"анонс\s+закупки|ким)\b",
-        all_text,
-        re.I,
+    market_research_match = _MARKET_RESEARCH_TERM_PATTERN.search(all_text)
+    market_research_evidence, competitive_procurement_evidence = (
+        _find_market_research_text_evidence(all_text)
     )
     market_research_file_name = _find_market_research_filename(document_context)
     market_research_triggered = bool(
         market_research_file_name
-        or (job.report_id == 3 and market_research_match)
+        or (job.report_id == 3 and market_research_evidence)
     )
     if market_research_triggered:
         _add(
@@ -1124,7 +1245,7 @@ def calculate_hard_reasons(
             (
                 f"Название документа: {market_research_file_name}"
                 if market_research_file_name
-                else _snippet(all_text, market_research_match)
+                else market_research_evidence
             ),
             18,
         )
@@ -1280,6 +1401,9 @@ def calculate_hard_reasons(
             "reportId": job.report_id,
             "commercialOnly": True,
             "detectedInText": market_research_match is not None,
+            "directPurposeEvidence": market_research_evidence,
+            "competitiveProcurementEvidence": competitive_procurement_evidence,
+            "suppressedByCompetitiveProcurement": competitive_procurement_evidence is not None,
             "detectedInFileName": market_research_file_name is not None,
             "fileName": market_research_file_name,
             "fileNameOverride": True,
@@ -1306,6 +1430,7 @@ def apply_final_decision(
     counterparty_lookup: dict[str, Any],
     llm_decision: LlmDecision | None,
     report_id: int | None = None,
+    market_research_suppressed_by_competitive_procurement: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     fields = dict(fields)
     meta = dict(meta)
@@ -1323,7 +1448,11 @@ def apply_final_decision(
         item.reason == MARKET_RESEARCH_REASON for item in hard_reasons
     )
     market_research_suppressed = (
-        report_id in {1, 2} and not deterministic_market_research
+        (report_id in {1, 2} and not deterministic_market_research)
+        or (
+            market_research_suppressed_by_competitive_procurement
+            and not deterministic_market_research
+        )
     )
     product_validation = product_check.get("validation")
     validation_requires_review = bool(
@@ -1905,6 +2034,7 @@ def build_decision_prompt(
 Допустимые причины: {llm_reasons}
 
 Правила:
+- {CONTEXTUAL_EVIDENCE_RULE}
 - Проверь каждый пункт справочника по тексту документации и извлечённым фактам.
 - Не придумывай основание; каждое основание требует evidence.
 - `reviewableHardReasons` — кандидаты причин, найденные ключевыми словами и контекстными
@@ -1943,6 +2073,10 @@ def build_decision_prompt(
   причины нужен класс напряжения именно закупаемого электротехнического оборудования.
 - Причина менее 3 дней полностью детерминирована только по remainingDays < 3; значение 3 проходит.
 - Упоминание Росатома/АЭС не равно атомной приёмке без прямой формулировки.
+- Атомная приёмка также подтверждается, если для закупаемого товара прямо установлен
+  класс безопасности 1, 2 или 3 по НП-001-15, включая запись `1Н`, `2Н` или `3Н`.
+  Класс 4 причиной не является. Общий перечень классов и ссылка на нормы без требования
+  к поставляемому товару не подтверждают причину.
 - Упоминание 275-ФЗ/Минобороны не равно военной приёмке без прямой формулировки.
 - Причина «{SUPPLY_WORK_REASON}» допустима только при прямой обязанности поставщика выполнить
   монтаж, установку, пусконаладку или ввод в эксплуатацию как часть предмета/стоимости/объёма поставки.
@@ -1951,6 +2085,9 @@ def build_decision_prompt(
 - Формулировки «предоставить инструкцию/руководство по монтажу» и «предоставить документацию
   по наладке и пуску» являются отрицательным evidence для причины «{SUPPLY_WORK_REASON}»:
   они подтверждают передачу документа, а не обязанность поставщика выполнить работы.
+- Монтажные комплекты, рельсы, направляющие, крепёж и кабели для питания/подключения —
+  комплектность поставляемого товара. Они не подтверждают причину без отдельной прямой
+  обязанности поставщика выполнить монтаж/установку/ПНР/шефмонтаж/ввод в эксплуатацию.
 - Включение расходов на монтаж/установку в цену или НМЦ без прямой обязанности поставщика выполнить
   эти работы также не подтверждает причину «{SUPPLY_WORK_REASON}».
 - Условный шаблон «если монтаж осуществляется поставщиком» и заголовок раздела без прямой обязанности
@@ -1984,6 +2121,12 @@ def build_decision_prompt(
   Для 223-ФЗ (reportId=1) и 44/94-ФЗ (reportId=2) она применяется только при детерминированно
   подтверждённом имени файла «Маркетинговые исследования» (marketResearchCheck.detectedInFileName=true).
   Простое упоминание маркетингового исследования в тексте для reportId=1/2 причиной отказа не является.
+  Для коммерческой закупки выбери её только если документация прямо называет текущую процедуру
+  предварительным опросом/мониторингом/исследованием рынка, сбором цен без заключения договора
+  или прямо говорит, что это не закупка. «Опросный лист», «запрос предложений», «котировочная
+  спецификация», КИМ и случайная фраза «анализ рынка» сами по себе не являются основанием.
+  Не выбирай причину, если есть признаки конкурентной закупки: выбор контрагента, признание
+  победителя, обязанность подписать проект договора или заключение договора с победителем.
   Если документы отсутствуют, действует отдельная детерминированная причина отсутствия документации.
 
 - Если context содержит documentReasonHits, используй их как компактные semantic facts.

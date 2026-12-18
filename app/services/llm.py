@@ -42,7 +42,7 @@ from app.services.field_policy import DISABLED_TENDER_FIELDS, enabled_tender_fie
 from app.services.field_prompts import (
     active_extraction_rules, document_rule, active_commercial_rules, active_consolidation_rules,
     commercial_field_names,
-    EXTRACTION_BASE, EXTRACTION_DELIVERY, EXTRACTION_NATIONAL, DOCUMENT_FIELDS,
+    CONTEXTUAL_EVIDENCE_RULE, EXTRACTION_BASE, EXTRACTION_DELIVERY, EXTRACTION_NATIONAL, DOCUMENT_FIELDS,
 )
 
 if TYPE_CHECKING:
@@ -879,7 +879,7 @@ class LlmClient:
     def extract_fields(self, combined_text: str) -> ExtractedFieldsResponse:
         skeleton = {name: {"value": None, "confidence": "low", "source": None, "evidence": None} for name in enabled_tender_fields(ALL_FIELD_NAMES)}
         prompt = (
-            f"{active_extraction_rules()}\n\n{disabled_field_prompt()}\n\nJSON ответа: {{\"fields\": ..., \"warnings\": []}}\n"
+            f"{active_extraction_rules()}\n\n{CONTEXTUAL_EVIDENCE_RULE}\n\n{disabled_field_prompt()}\n\nJSON ответа: {{\"fields\": ..., \"warnings\": []}}\n"
             f"Ожидаемые поля:\n{json.dumps(skeleton, ensure_ascii=False)}\n\n"
             f"Текст для анализа:\n{combined_text}"
         )
@@ -1112,6 +1112,8 @@ Candidates:
 
 {disabled_field_prompt()}
 
+{CONTEXTUAL_EVIDENCE_RULE}
+
 Проанализируй один DocumentAnalysisUnit. Верни только компактный JSON.
 
 Источник:
@@ -1177,7 +1179,11 @@ contractDate не возвращай: код рассчитает её как re
 - Evidence держи коротким: только фрагмент-доказательство, не копируй большие абзацы.
 - Не считай инструкцию/руководство/документацию по монтажу, наладке или пуску работами.
 - Причина «Номенклатура. Поставка с работами» только при прямой обязанности поставщика выполнить монтаж/установку/ПНР/шефмонтаж/ввод в эксплуатацию.
+- Монтажные комплекты, рельсы, направляющие, крепёж и кабели для питания/подключения — это комплектность товара, а не работы. Не возвращай эту причину только из-за таких позиций.
 - ЗИП/ремкомплект/запасные части — reasonHit, если физический комплект/запчасти входят в поставку или сама позиция является ЗИП. Не считай причиной слова из названия группы ОКПД2/классификатора (например, «комплектующие (запасные части)») либо типовые договорные слова «комплектующие»: нужна конкретная закупаемая позиция или обязанность поставить физический комплект.
+- Причина «Номенклатура. Атомная приемка» подтверждается, если для закупаемого товара прямо
+  установлен класс безопасности 1, 2 или 3 по НП-001-15, включая `1Н`, `2Н` или `3Н`.
+  Класс 4, общий перечень классов и справочное упоминание атомной отрасли не являются причиной.
 - Не возвращай coverage, цены каталога, final status, полный справочник причин или raw pages.
 - Для Excel не повторяй deterministic metadata; если candidates переданы, опирайся на candidateId.
 - Характеристика должна описывать товар, а не тендер: не включай quantity закупки, цену,
