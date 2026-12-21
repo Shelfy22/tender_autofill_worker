@@ -353,9 +353,19 @@ def _is_price_calculation_characteristic(characteristic: ProductCharacteristic) 
     return bool(name and _PRICE_CALCULATION_CHARACTERISTIC.search(name))
 
 
+def is_reference_only_technical_assignment_reference(value: Any) -> bool:
+    """Return whether a value merely points to the technical assignment.
+
+    Such a value contains neither a product identity nor a product parameter.
+    It is intentionally shared by position extraction and characteristic cleanup:
+    a reference must not become a product title in a price-calculation table.
+    """
+    return bool(_REFERENCE_ONLY_CHARACTERISTIC.fullmatch(_clean(value)))
+
+
 def _is_reference_only_characteristic(characteristic: ProductCharacteristic) -> bool:
     """A cross-reference to the technical assignment is not a SKU parameter."""
-    return bool(_REFERENCE_ONLY_CHARACTERISTIC.fullmatch(_clean(characteristic.value)))
+    return is_reference_only_technical_assignment_reference(characteristic.value)
 
 
 def finalize_position_characteristics(

@@ -8,6 +8,7 @@ import unicodedata
 from typing import Any
 from app.models import DocumentPriceSource, ProductCharacteristic, ProductSourceReference, SpreadsheetRow, SpreadsheetTable, TenderPosition
 from app.services.document_roles import COMPOSITE_ROLE, OTHER_ROLE, PRICE_ROLE, classify_document_role, detect_section_role
+from app.services.product_characteristics import is_reference_only_technical_assignment_reference
 
 from app.services.product_common import (
     UNITS,
@@ -759,6 +760,12 @@ def extract_deterministic_positions(
         requirements: str = "",
     ) -> None:
         name, unit = _normalize_extracted_product_name(name), _clean(unit)
+        # Price justifications often repeat a row such as "в соответствии с ТЗ" for
+        # every supplier quote.  It is a cross-reference, not a purchasable
+        # item; retaining it creates one fake product per quotation and sends
+        # meaningless searches to the catalogue.
+        if is_reference_only_technical_assignment_reference(name):
+            return
         quantity = parse_quantity(raw_quantity)
         price_only_row = (
             quantity is None

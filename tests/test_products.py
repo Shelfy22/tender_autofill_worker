@@ -2006,6 +2006,46 @@ def test_price_list_uses_brief_material_text_and_keeps_price_out_of_quantity() -
     assert positions[0].sourceReference.quantityColumn == ""
 
 
+def test_price_calculation_reference_to_technical_assignment_is_not_a_product() -> None:
+    positions = extract_deterministic_positions(
+        "",
+        [
+            {
+                "fileName": "Расчет МЦД.xlsx",
+                "sheet": "Расчет",
+                "tableRole": "price_list",
+                "headerRows": [1],
+                "headerMap": {"product": "C", "unit": "D", "unit_price": "F"},
+                "headerLabels": {
+                    "product": "Наименование товара",
+                    "unit": "Ед. изм.",
+                    "unit_price": "Цена предложения поставщика",
+                },
+                "rows": [
+                    {
+                        "row": 1,
+                        "cells": {
+                            "C": "Наименование товара",
+                            "D": "Ед. изм.",
+                            "F": "Цена",
+                        },
+                    },
+                    {
+                        "row": 2,
+                        "cells": {
+                            "C": "в соответствии с техническим заданием",
+                            "D": "шт",
+                            "F": "863011.91",
+                        },
+                    },
+                ],
+            }
+        ],
+    )
+
+    assert positions == []
+
+
 def test_price_list_does_not_turn_calculation_columns_into_characteristics() -> None:
     positions = extract_deterministic_positions(
         "",
