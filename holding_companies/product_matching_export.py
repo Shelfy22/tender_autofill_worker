@@ -111,11 +111,6 @@ def build_holding_product_matching_workbook(
         )
         first_exported_position = False
 
-    # The employee-facing file intentionally contains a manual choice, not a
-    # dropdown. The first row shows the accepted values as a visible hint.
-    if worksheet.max_row >= 2:
-        worksheet.cell(row=2, column=14).fill = PatternFill("solid", fgColor="FFFF00")
-
     worksheet.freeze_panes = "A2"
     worksheet.auto_filter.ref = worksheet.dimensions
     widths = [8, 48, 52, 16, 34, 24, 14, 12, 16, 10, 16, 65, 72, 28, 58]

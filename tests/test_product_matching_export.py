@@ -68,7 +68,7 @@ def test_build_product_matching_workbook_contains_expected_columns_and_values() 
     ]
     assert sheet["M2"].value == "Сечение: 2,5 мм2"
     assert sheet["N2"].value == "да / нет"
-    assert sheet["N2"].fill.fgColor.rgb == "FFFFFF00"
+    assert sheet["N2"].fill.fill_type is None
     assert sheet["O2"].value == "Совпали тип и сечение"
     assert sheet["P2"].value is None
     assert sheet["Q2"].value == "В случае если товар подобран не верно, указать что именно"
@@ -183,7 +183,7 @@ def test_export_matches_final_employee_template() -> None:
     assert sheet["L2"].value == "Section: 2.5 mm2"
     assert sheet["M2"].value == "Matched type and section"
     assert sheet["N2"].value == "да / нет"
-    assert sheet["N2"].fill.fgColor.rgb == "FFFFFF00"
+    assert sheet["N2"].fill.fill_type is None
     assert MATCHING_NOTE_HINT == "В случае ошибки в подборе товара опишите подробности"
     assert sheet["O2"].value == MATCHING_NOTE_HINT
     assert len(sheet.data_validations.dataValidation) == 0
@@ -209,7 +209,7 @@ def test_export_marks_first_correctness_cell_with_manual_hint_and_replaces_semic
     assert sheet["B2"].value == "cable: 3x2.5"
     assert sheet["K2"].value == "core: material: copper: tinned"
     assert sheet["N2"].value == "да / нет"
-    assert sheet["N2"].fill.fgColor.rgb == "FFFFFF00"
+    assert sheet["N2"].fill.fill_type is None
     assert sheet["N3"].value is None
     assert sheet["O2"].value == MATCHING_NOTE_HINT
     assert sheet["O3"].value is None

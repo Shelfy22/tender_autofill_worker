@@ -23,6 +23,20 @@ _PRICE_CALCULATION_CHARACTERISTIC = re.compile(
     r"наименовани.*процедур|^колонка\s+[a-z]{1,3}$)",
     re.IGNORECASE,
 )
+_REFERENCE_ONLY_CHARACTERISTIC = re.compile(
+    r"^(?:(?:технические?\s+)?характеристики\s*[:—-]?\s*)?"
+    r"(?:"
+    r"(?:(?:в\s+)?соответствии\s+с|согласно|по|соответствует)\s+"
+    r"(?:(?:настоящ(?:ему|им)\s+)?(?:техническ(?:ому|им)\s+задани(?:ю|ем)|тз)|"
+    r"документаци(?:и|ей))|"
+    r"(?:настоящ(?:ему\s+)?техническому\s+заданию|техническому\s+заданию|тз)"
+    r")\.?$",
+    re.IGNORECASE,
+)
+_EXPLICIT_POSITION_NUMBER = re.compile(
+    r"^\s*(?:позици[яи]\s*(?:№|n)?\s*)?(\d{1,6})\s*[.)]?(?:\s|$)",
+    re.IGNORECASE,
+)
 
 
 def _clean(value: Any) -> str:
@@ -33,6 +47,15 @@ def _identity(value: Any) -> str:
     text = unicodedata.normalize("NFKC", str(value or ""))
     text = text.casefold().replace("ё", "е")
     return re.sub(r"[^a-zа-я0-9]+", " ", text).strip()
+
+
+def _explicit_position_number(value: Any) -> str:
+    """Return a position number only when it is explicitly marked in text."""
+    text = _clean(value)
+    match = _EXPLICIT_POSITION_NUMBER.match(text)
+    if match is None:
+        return ""
+    return str(int(match.group(1)))
 
 
 def canonical_characteristic_name(name: Any) -> str:
@@ -113,10 +136,10 @@ def normalize_product_category(category: Any, product: Any = "") -> str:
 
 def _source_position_number(position: TenderPosition) -> str:
     if _clean(position.positionNumber):
-        return _clean(position.positionNumber)
+        return _explicit_position_number(position.positionNumber) or _clean(position.positionNumber)
     reference = position.sourceReference
     if reference and _clean(reference.positionNumber):
-        return _clean(reference.positionNumber)
+        return _explicit_position_number(reference.positionNumber) or _clean(reference.positionNumber)
     excluded = {
         reference.productColumn if reference else "",
         reference.quantityColumn if reference else "",
@@ -127,7 +150,11 @@ def _source_position_number(position: TenderPosition) -> str:
             continue
         match = re.fullmatch(r"\s*(\d{1,6})\s*[.)]?\s*", value)
         if match:
-            return match.group(1)
+            return str(int(match.group(1)))
+    for value in (position.evidence, position.product):
+        position_number = _explicit_position_number(value)
+        if position_number:
+            return position_number
     return ""
 
 
@@ -212,16 +239,24 @@ def _association_score(
     if characteristic_set.model and position.model:
         if _identity(characteristic_set.model) == _identity(position.model):
             return 0.97, "model"
+    set_position_number = (
+        _explicit_position_number(characteristic_set.positionNumber)
+        or _clean(characteristic_set.positionNumber)
+        or _explicit_position_number(characteristic_set.sourceReference.get("positionNumber"))
+        or _explicit_position_number(characteristic_set.productHint)
+        or _explicit_position_number(characteristic_set.evidence)
+    )
+    position_number = _source_position_number(position)
     if (
         characteristic_set.lotNumber
-        and characteristic_set.positionNumber
+        and set_position_number
         and _identity(characteristic_set.lotNumber) == _identity(position.lotNumber)
-        and _identity(characteristic_set.positionNumber) == _identity(position.positionNumber)
+        and _identity(set_position_number) == _identity(position_number)
     ):
         return 0.96, "lot_position"
     if (
-        characteristic_set.positionNumber
-        and _identity(characteristic_set.positionNumber) == _identity(position.positionNumber)
+        set_position_number
+        and _identity(set_position_number) == _identity(position_number)
     ):
         return 0.86, "position_number"
     hint = _identity(characteristic_set.productHint)
@@ -318,6 +353,11 @@ def _is_price_calculation_characteristic(characteristic: ProductCharacteristic) 
     return bool(name and _PRICE_CALCULATION_CHARACTERISTIC.search(name))
 
 
+def _is_reference_only_characteristic(characteristic: ProductCharacteristic) -> bool:
+    """A cross-reference to the technical assignment is not a SKU parameter."""
+    return bool(_REFERENCE_ONLY_CHARACTERISTIC.fullmatch(_clean(characteristic.value)))
+
+
 def finalize_position_characteristics(
     positions: list[TenderPosition],
 ) -> tuple[list[TenderPosition], list[str], dict[str, Any]]:
@@ -326,12 +366,16 @@ def finalize_position_characteristics(
     conflict_count = 0
     low_confidence_count = 0
     filtered_calculation_count = 0
+    filtered_reference_count = 0
     for index, raw_position in enumerate(positions, start=1):
         position = ensure_position_identity(raw_position, ordinal=index)
         by_name: dict[str, list[ProductCharacteristic]] = {}
         for characteristic in position.characteristics:
             if _is_price_calculation_characteristic(characteristic):
                 filtered_calculation_count += 1
+                continue
+            if _is_reference_only_characteristic(characteristic):
+                filtered_reference_count += 1
                 continue
             normalized_name = characteristic.normalizedName or canonical_characteristic_name(
                 characteristic.name
@@ -391,4 +435,5 @@ def finalize_position_characteristics(
         "conflictCount": conflict_count,
         "lowConfidenceCharacteristicCount": low_confidence_count,
         "filteredPriceCalculationCharacteristicCount": filtered_calculation_count,
+        "filteredReferenceCharacteristicCount": filtered_reference_count,
     }

@@ -93,6 +93,32 @@ def test_same_name_does_not_attach_when_multiple_positions_are_possible() -> Non
     assert debug["ambiguousSetCount"] == 1
 
 
+def test_same_name_attaches_by_explicit_position_number_from_evidence() -> None:
+    positions = [
+        TenderPosition(product="Трансформатор силовой", evidence="1. Трансформатор силовой"),
+        TenderPosition(product="Трансформатор силовой", evidence="2. Трансформатор силовой"),
+    ]
+    characteristic_set = DocumentCharacteristicSet(
+        productHint="Трансформатор силовой",
+        evidence="2. Трансформатор силовой. Номинальная мощность: 630 кВА.",
+        characteristics=[
+            ProductCharacteristic(name="Номинальная мощность", value="630 кВА")
+        ],
+    )
+
+    associated, unresolved, warnings, debug = associate_characteristic_sets(
+        positions,
+        [characteristic_set],
+    )
+
+    assert not unresolved
+    assert not warnings
+    assert not associated[0].characteristics
+    assert associated[1].characteristics[0].value == "630 кВА"
+    assert associated[1].characteristics[0].associationMethod == "position_number"
+    assert debug["attachedCharacteristicCount"] == 1
+
+
 def test_conflicting_values_from_different_documents_are_marked() -> None:
     position = TenderPosition(
         product="Блок питания",
@@ -143,6 +169,30 @@ def test_finalize_drops_nmc_calculation_fields_but_keeps_gost() -> None:
         ("Стандарт", "ГОСТ 19034-82")
     ]
     assert debug["filteredPriceCalculationCharacteristicCount"] == 3
+
+
+def test_finalize_drops_reference_only_technical_assignment_characteristics() -> None:
+    position = TenderPosition(
+        product="Трансформатор силовой",
+        characteristics=[
+            ProductCharacteristic(
+                name="Характеристики",
+                value="в соответствии с техническим заданием",
+            ),
+            ProductCharacteristic(
+                name="Характеристики",
+                value="Техническому заданию",
+            ),
+            ProductCharacteristic(name="Номинальная мощность", value="630 кВА"),
+        ],
+    )
+
+    finalized, _, debug = finalize_position_characteristics([position])
+
+    assert [(item.name, item.value) for item in finalized[0].characteristics] == [
+        ("Номинальная мощность", "630 кВА")
+    ]
+    assert debug["filteredReferenceCharacteristicCount"] == 2
 
 
 def test_category_normalization_covers_distant_assortment_groups() -> None:
