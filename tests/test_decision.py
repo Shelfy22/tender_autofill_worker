@@ -448,6 +448,48 @@ def test_reverse_nuclear_safety_class_notation_triggers_atomic_acceptance() -> N
     assert "Номенклатура. Атомная приемка" in _reason_names(reasons)
 
 
+def test_all_supported_nuclear_safety_class_designations_trigger_atomic_acceptance() -> None:
+    designations = (
+        "1Н",
+        "1З",
+        "1Л",
+        "1О",
+        "1У",
+        "1Т",
+        "2НЗ",
+        "2НО",
+        "2НЛ",
+        "2НУ",
+        "2ЗЛ",
+        "2НЗЛ",
+        "2ЗО",
+        "2ЗУ",
+        "2ЛО",
+        "2ЛУ",
+        "2ОУ",
+        "3НЗ",
+        "3НО",
+        "3НУ",
+        "3НЛ",
+        "3ОУ",
+        "3ЗО",
+        "3ЗУ",
+        "3ЛО",
+        "3ОТ",
+        "3НТ",
+    )
+
+    for designation in designations:
+        reasons, _ = calculate_hard_reasons(
+            job(),
+            {},
+            product_check(),
+            f"Для поставляемого оборудования установлен класс безопасности {designation} по НП-001-15.",
+        )
+
+        assert "Номенклатура. Атомная приемка" in _reason_names(reasons), designation
+
+
 def test_nuclear_safety_class_4_does_not_trigger_atomic_acceptance() -> None:
     reasons, _ = calculate_hard_reasons(
         job(),

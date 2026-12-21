@@ -862,27 +862,29 @@ def _find_repair_kit_product_evidence(product_check: dict[str, Any]) -> str | No
     return None
 
 
+_ATOMIC_SAFETY_CLASS_CODE = r"([1-3])(?:\s*(?:[нзлоутh]{1,3}))?"
 _ATOMIC_SAFETY_CLASS_PATTERNS = (
     re.compile(
         r"\bкласс\s+безопасности(?:\s+по\s+нп\s*[-–]?\s*001\s*[-–]?\s*15)?"
-        r"\s*[-:–—]?\s*([1-3])\s*[нh]?\b"
-        r"(?!\s*(?:[-–/,]\s*[1-4]))",
+        rf"\s*[-:–—]?\s*{_ATOMIC_SAFETY_CLASS_CODE}\b"
+        r"(?!\s*(?:[-–/,]\s*[1-4](?:\s*[нзлоутh]{1,3})?))",
         re.IGNORECASE,
     ),
     re.compile(
-        r"\b([1-3])\s*[нh]?\s+класс(?:а)?\s+безопасности\b"
-        r"(?!\s*(?:[-–/,]\s*[1-4]))",
+        rf"\b{_ATOMIC_SAFETY_CLASS_CODE}\s+класс(?:а)?\s+безопасности\b"
+        r"(?!\s*(?:[-–/,]\s*[1-4](?:\s*[нзлоутh]{1,3})?))",
         re.IGNORECASE,
     ),
 )
 
 
 def _find_atomic_safety_class_evidence(text: str) -> str | None:
-    """Find a supplied item's nuclear safety class 1–3, including 3Н.
+    """Find a supplied item's nuclear safety class 1–3 and its designation.
 
-    Class 4 is intentionally excluded: it is the class the company can
-    supply.  A range or a generic list of classes is not evidence of the
-    required class for this procurement.
+    The designation can be one, two or three letters from Н/З/Л/О/У/Т, for
+    example 3Н, 2ЗО or 1НЗЛ. Class 4 is intentionally excluded: it is the
+    class the company can supply. A range or generic list is not evidence of
+    the required class for this procurement.
     """
     source = text or ""
     for pattern in _ATOMIC_SAFETY_CLASS_PATTERNS:
@@ -2074,7 +2076,8 @@ def build_decision_prompt(
 - Причина менее 3 дней полностью детерминирована только по remainingDays < 3; значение 3 проходит.
 - Упоминание Росатома/АЭС не равно атомной приёмке без прямой формулировки.
 - Атомная приёмка также подтверждается, если для закупаемого товара прямо установлен
-  класс безопасности 1, 2 или 3 по НП-001-15, включая запись `1Н`, `2Н` или `3Н`.
+  класс безопасности 1, 2 или 3 по НП-001-15. Учитывай обозначения из одной-трёх букв
+  Н/З/Л/О/У/Т: например `1Н`, `2ЗО`, `3НТ`, `1НЗЛ`.
   Класс 4 причиной не является. Общий перечень классов и ссылка на нормы без требования
   к поставляемому товару не подтверждают причину.
 - Упоминание 275-ФЗ/Минобороны не равно военной приёмке без прямой формулировки.
