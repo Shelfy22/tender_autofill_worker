@@ -42,6 +42,22 @@ from app.services.product_common import (
     _word_table_key,
 )
 
+
+# A two-level spreadsheet header can have a short parent heading such as
+# ``КП1`` above the actual ``Цена`` subheading.  Treat both forms as price
+# columns: neither is allowed to supply a procurement quantity.
+_PRICE_LIKE_QUANTITY_HEADER = re.compile(
+    r"(?:\u0446\u0435\u043d|\u0441\u0442\u043e\u0438\u043c|\u0441\u0443\u043c\u043c|\u043d\u043c\u0446|\u043d\u0434\u0441|"
+    r"\u0441\u0440\u0435\u0434\u043d|\u043a\u043e\u043c\u043c\u0435\u0440\u0447\u0435\u0441\u043a.*\u043f\u0440\u0435\u0434\u043b\u043e\u0436|"
+    r"\u043a\u043f\s*\d+)",
+    re.IGNORECASE,
+)
+_OFFER_RESPONSE_FILE_PATTERN = re.compile(
+    r"(?:\u0444\u043e\u0440\u043c\u0430|\u043f\u0440\u0438\u043b\u043e\u0436\u0435\u043d\u0438\u0435).{0,80}?"
+    r"(?:\u0442\u0435\u0445\u043d\u0438\u0447\u0435\u0441\u043a\w*|\u0446\u0435\u043d\u043e\u0432\w*)\s+\u043f\u0440\u0435\u0434\u043b\u043e\u0436\u0435\u043d\u0438\w*",
+    re.IGNORECASE,
+)
+
 def _is_noise_position(position: TenderPosition) -> bool:
     product = _clean(position.product)
     return bool(
@@ -101,6 +117,20 @@ def _plain_number(value: Any) -> float | None:
         return None
     return float(text.replace(",", "."))
 
+
+def _quantity_header_is_price_like(position: TenderPosition) -> bool:
+    reference = position.sourceReference
+    if reference is None:
+        return False
+    return bool(_PRICE_LIKE_QUANTITY_HEADER.search(_clean(reference.quantityHeader)))
+
+
+def _drop_price_as_quantity(position: TenderPosition) -> TenderPosition:
+    """Clear a price that an LLM/schema wrongly labelled as ``quantity``."""
+    if position.quantity is None or not _quantity_header_is_price_like(position):
+        return position
+    return position.model_copy(update={"quantity": None})
+
 def _quantity_from_structured_evidence(position: TenderPosition) -> float | None:
     """Recover quantity from the declared spreadsheet quantity column when available."""
     reference = position.sourceReference
@@ -109,7 +139,7 @@ def _quantity_from_structured_evidence(position: TenderPosition) -> float | None
     # A price column can be immediately to the right of the unit column.  Do not
     # infer quantity from adjacency when the parser has already identified the
     # real quantity column (for example, G=unit, H=unit price, J=quantity).
-    if quantity_column:
+    if quantity_column and not _quantity_header_is_price_like(position):
         direct_value = _plain_number(position.sourceCells.get(quantity_column, ""))
         if direct_value is not None:
             return direct_value
@@ -774,6 +804,123 @@ def _aligned_replicated_table_pairs(
         used_scopes.update((left_scope, right_scope))
     return pairs
 
+
+def _is_offer_response_form(position: TenderPosition) -> bool:
+    reference = position.sourceReference
+    return bool(
+        reference is not None
+        and _OFFER_RESPONSE_FILE_PATTERN.search(_clean(reference.fileName))
+    )
+
+
+def _table_contains_delivery_scope(rows: list[tuple[int, TenderPosition]]) -> bool:
+    """Do not collapse copies that may actually be deliveries to different sites."""
+    for _, position in rows:
+        text = " ".join(
+            (
+                _clean(position.evidence),
+                _clean(position.requirements),
+                " ".join(_clean(value) for value in position.sourceCells.values()),
+            )
+        )
+        if _ADDRESS_OR_RECIPIENT_PATTERN.search(text):
+            return True
+    return False
+
+
+def _same_mirrored_item(left: TenderPosition, right: TenderPosition) -> bool:
+    left_model = _cross_document_model_identity(left)
+    right_model = _cross_document_model_identity(right)
+    return bool(
+        _same_replicated_product(left, right)
+        or (
+            left_model
+            and right_model
+            and left_model == right_model
+        )
+        or (
+            _power_transformer_identity(left) is not None
+            and _power_transformer_identity(left) == _power_transformer_identity(right)
+        )
+    )
+
+
+def _merge_mirrored_offer_and_price_copies(
+    positions: list[TenderPosition],
+    skipped_indexes: set[int],
+) -> int:
+    """Retain the TЗ list when an offer form/NMC repeats its whole item list.
+
+    A response form and an NMC calculation frequently repeat every procurement
+    item, but contain a placeholder quantity (usually ``1``) or a price in a
+    column accidentally identified as a quantity.  They are only copies when
+    their *entire* table aligns with a technical specification.  This avoids a
+    broad name-only merge and preserves genuine repeated deliveries.
+    """
+    by_scope: dict[tuple[str, str], list[tuple[int, TenderPosition]]] = {}
+    for index, position in enumerate(positions):
+        if index in skipped_indexes or position.sourceReference is None:
+            continue
+        scope = _source_table_scope(position)
+        if scope[0] and scope[1]:
+            by_scope.setdefault(scope, []).append((index, position))
+
+    technical_scopes = [
+        scope
+        for scope, rows in by_scope.items()
+        if rows and _position_source_role(rows[0][1]) == TECHNICAL_ROLE
+    ]
+    supplemental_scopes = [
+        scope
+        for scope, rows in by_scope.items()
+        if rows
+        and (
+            _position_source_role(rows[0][1]) == PRICE_ROLE
+            or _is_offer_response_form(rows[0][1])
+        )
+    ]
+
+    options: list[tuple[float, tuple[str, str], tuple[str, str]]] = []
+    for supplemental_scope in supplemental_scopes:
+        supplemental_rows = by_scope[supplemental_scope]
+        if len(supplemental_rows) < 4 or _table_contains_delivery_scope(supplemental_rows):
+            continue
+        for technical_scope in technical_scopes:
+            technical_rows = by_scope[technical_scope]
+            if (
+                len(technical_rows) != len(supplemental_rows)
+                or _table_contains_delivery_scope(technical_rows)
+            ):
+                continue
+            identity_ratio = sum(
+                _same_mirrored_item(technical, supplemental)
+                for (_, technical), (_, supplemental) in zip(
+                    technical_rows, supplemental_rows
+                )
+            ) / len(technical_rows)
+            # A few names can differ only by a Cyrillic/Latin look-alike or an
+            # optional package suffix.  A lower ratio would be too risky.
+            if identity_ratio >= 0.90:
+                options.append((identity_ratio, technical_scope, supplemental_scope))
+
+    merged_count = 0
+    used_supplemental_scopes: set[tuple[str, str]] = set()
+    for _, technical_scope, supplemental_scope in sorted(options, reverse=True):
+        if supplemental_scope in used_supplemental_scopes:
+            continue
+        technical_rows = by_scope[technical_scope]
+        supplemental_rows = by_scope[supplemental_scope]
+        for (technical_index, _technical), (duplicate_index, duplicate) in zip(
+            technical_rows, supplemental_rows
+        ):
+            positions[technical_index] = _merge_replicated_position_details(
+                positions[technical_index], duplicate
+            )
+            skipped_indexes.add(duplicate_index)
+            merged_count += 1
+        used_supplemental_scopes.add(supplemental_scope)
+    return merged_count
+
 def _merge_partial_cross_table_copies(
     positions: list[TenderPosition],
     skipped_indexes: set[int],
@@ -868,6 +1015,15 @@ def _deduplicate_cross_document_positions(
         warnings.append(
             "Merged replicated table copies after aligned row order, quantity, "
             "unit, and stable product identities were confirmed."
+        )
+
+    mirrored_copy_count = _merge_mirrored_offer_and_price_copies(
+        positions, skipped_indexes
+    )
+    if mirrored_copy_count:
+        warnings.append(
+            "Retained technical-specification rows and merged mirrored offer-form/NMC "
+            "copies without replacing their quantities."
         )
 
     branch_allocation_count = _merge_branch_allocations_into_technical_masters(
@@ -1548,8 +1704,12 @@ def merge_positions(
     seldon: list[TenderPosition] | None = None,
     max_positions: int = 5_000,
 ) -> tuple[list[TenderPosition], list[str]]:
-    seldon = list(seldon or [])
-    llm_products = list(llm_response.products if llm_response else [])
+    seldon = [_drop_price_as_quantity(position) for position in (seldon or [])]
+    deterministic = [_drop_price_as_quantity(position) for position in deterministic]
+    llm_products = [
+        _drop_price_as_quantity(position)
+        for position in (llm_response.products if llm_response else [])
+    ]
     deterministic, source_breakdown_warnings = _drop_source_size_breakdowns_for_llm_totals(
         deterministic,
         llm_products,

@@ -685,6 +685,74 @@ def test_repeated_names_are_paired_between_price_and_technical_sections() -> Non
     ]
 
 
+def test_technical_table_overrides_mirrored_offer_and_nmcd_copies() -> None:
+    names = [
+        "Transformer TTK-150/5",
+        "Transformer TTK-200/5",
+        "Transformer TTK-250/5",
+        "Transformer TTK-300/5",
+    ]
+    technical_quantities = [12, 54, 21, 12]
+    technical = [
+        TenderPosition(
+            product=name,
+            quantity=quantity,
+            unit="pcs",
+            sourceReference=ProductSourceReference(
+                fileName="Appendix to technical specification.xlsx",
+                sheet="Items",
+                row=index + 7,
+                sectionRole="technical_specification",
+                quantityColumn="F",
+                quantityHeader="Quantity",
+                extractionMethod="excel_deterministic",
+            ),
+        )
+        for index, (name, quantity) in enumerate(zip(names, technical_quantities))
+    ]
+    offer_form = [
+        TenderPosition(
+            product=name,
+            quantity=1,
+            unit="pcs",
+            sourceReference=ProductSourceReference(
+                fileName="\u0424\u043e\u0440\u043c\u0430 2.1 \u043a \u0426\u0435\u043d\u043e\u0432\u043e\u043c\u0443 \u043f\u0440\u0435\u0434\u043b\u043e\u0436\u0435\u043d\u0438\u044e.xlsx",
+                sheet="Items",
+                row=index + 8,
+                sectionRole="other",
+                quantityColumn="D",
+                quantityHeader="Quantity",
+                extractionMethod="excel_deterministic",
+            ),
+        )
+        for index, name in enumerate(names)
+    ]
+    nmcd = [
+        TenderPosition(
+            product=name,
+            quantity=price,
+            unit="pcs",
+            sourceCells={"C": "1", "E": str(price)},
+            sourceReference=ProductSourceReference(
+                fileName="NMC justification.xlsx",
+                sheet="Items",
+                row=index + 12,
+                sectionRole="price_justification",
+                quantityColumn="E",
+                quantityHeader="KP1",
+                extractionMethod="excel_deterministic",
+            ),
+        )
+        for index, (name, price) in enumerate(zip(names, (1852, 1649, 1550, 1546)))
+    ]
+
+    merged, warnings = merge_positions(technical + offer_form + nmcd, None)
+
+    assert [position.product for position in merged] == names
+    assert [position.quantity for position in merged] == technical_quantities
+    assert any("mirrored offer-form/NMC" in warning for warning in warnings)
+
+
 def test_aligned_sections_merge_a_small_number_of_different_product_labels() -> None:
     price_names = [
         "Лампа A",
