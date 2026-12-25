@@ -456,6 +456,11 @@ _NON_HIGH_VOLTAGE_EQUIPMENT_PRODUCT_PATTERN = re.compile(
     r"\u0440\u0430\u0441\u0445\u043e\u0434\u043d[\u0430-\u044f\u0451]*)\b",
     re.IGNORECASE,
 )
+_VOLTAGE_SAFETY_INDICATOR_PATTERN = re.compile(
+    r"\bуказател[а-яё]*\s+(?:(?:высок[а-яё]*|низк[а-яё]*|выс\.?|низ\.?)\s*)?"
+    r"напр(?:яжени[а-яё]*)?\b|\bувни\s*[-–—]?\s*\d",
+    re.IGNORECASE,
+)
 _SUBSTATION_DESTINATION_PATTERN = re.compile(
     r"\b(?:для|на|в)\s+(?:пс\b|подстанци[а-яё]*)[\s\S]{0,80}?"
     r"\d{2,4}(?:[.,]\d+)?(?:\s*/\s*\d{1,4}(?:[.,]\d+)?)*\s*(?:кв|kv)\b",
@@ -970,7 +975,10 @@ def _collect_product_voltage_mentions(product_check: dict[str, Any]) -> list[dic
         # in a 35 kV circuit.  In particular, insulators and line fittings
         # retain their voltage rating but do not make the tender a purchase of
         # equipment 35 kV and above.
-        if _NON_HIGH_VOLTAGE_EQUIPMENT_PRODUCT_PATTERN.search(source_product):
+        if (
+            _NON_HIGH_VOLTAGE_EQUIPMENT_PRODUCT_PATTERN.search(source_product)
+            or _VOLTAGE_SAFETY_INDICATOR_PATTERN.search(source_product)
+        ):
             continue
         seen_texts: set[str] = set()
         for source_field in (

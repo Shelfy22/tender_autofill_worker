@@ -2100,6 +2100,19 @@ def test_35_kv_transformer_remains_high_voltage_equipment() -> None:
     assert checks["highVoltageCheck"]["triggered"] is True
 
 
+def test_voltage_indicator_is_not_high_voltage_equipment() -> None:
+    for product in (
+        "Указатель выс.напр.УВНИ-35-110кВ",
+        "Указатель высокого напряжения 35/110 кВ",
+        "УВНИ-35-110кВ",
+    ):
+        reasons, checks = calculate_hard_reasons(
+            job(), {}, _voltage_product_check(product), product,
+        )
+        assert HIGH_VOLTAGE_REASON not in _reason_names(reasons), product
+        assert checks["highVoltageCheck"]["triggered"] is False
+
+
 def test_substation_voltage_in_camera_position_is_not_product_voltage() -> None:
     product = (
         "IP-\u043a\u0430\u043c\u0435\u0440\u0430 \u0434\u043b\u044f \u041f\u0421 220 \u043a\u0412 \u041a\u0421-3, \u041f\u0421 110 \u043a\u0412 \u041a\u0421-4; "
